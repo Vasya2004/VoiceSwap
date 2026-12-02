@@ -1,4 +1,7 @@
 import AppKit
+import AVFoundation
+import CoreAudio
+import AudioToolbox
 
 /// Sections of the Molvy window (the sidebar).
 enum ControlPanelHubSection: Int, CaseIterable {
@@ -186,4 +189,72 @@ func renderControlPanelStill(arguments: [String]) throws {
         throw NSError(domain: "MolvyPanelStill", code: 5, userInfo: [NSLocalizedDescriptionKey: "PNG encode failed"])
     }
     try png.write(to: URL(fileURLWithPath: arguments[2]), options: .atomic)
+}
+
+/// Live input level for the microphone check: a row of rounded segments.
+final class MicLevelMeterView: NSView {
+    var level: CGFloat = 0 { didSet { needsDisplay = true } }
+    private let segments = 14
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityElement(true)
+        setAccessibilityRole(.levelIndicator)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 126, height: 14) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let gap: CGFloat = 3
+        let width = (bounds.width - gap * CGFloat(segments - 1)) / CGFloat(segments)
+        let lit = Int((level * CGFloat(segments)).rounded())
+        for index in 0..<segments {
+            let rect = NSRect(x: CGFloat(index) * (width + gap), y: 0, width: width, height: bounds.height)
+            let color: NSColor = index < lit
+                ? (index >= segments - 2 ? MolvyBrand.warning : (index >= segments / 2 ? MolvyBrand.accentCore : MolvyBrand.accent))
+                : MolvyBrand.surface2
+            color.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: width / 2, yRadius: width / 2).fill()
+        }
+        setAccessibilityValue(NSNumber(value: Double(level)))
+    }
+}
+
+/// Listens to one input device and reports its level (0…1) on the main queue.
+/// Used only by the control panel's microphone check; nothing is recorded.
+final class MicLevelTester {
+    private let engine = AVAudioEngine()
+
+    func start(deviceID: AudioDeviceID?, onLevel: @escaping @Sendable (Float) -> Void) throws {
+        let input = engine.inputNode
+        if var deviceID, let unit = input.audioUnit {
+            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                 &deviceID, UInt32(MemoryLayout<AudioDeviceID>.size))
+        }
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw NSError(domain: "MolvyMicTest", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "No audio input is available."])
+        }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+            let count = Int(buffer.frameLength)
+            var sum: Float = 0
+            for index in 0..<count { sum += samples[index] * samples[index] }
+            let rms = (sum / Float(count)).squareRoot()
+            let decibels = 20 * log10(max(rms, 0.000_001))
+            let level = max(0, min(1, (decibels + 55) / 50))
+            DispatchQueue.main.async { onLevel(level) }
+        }
+        engine.prepare()
+        try engine.start()
+    }
+
+    func stop() {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
 }

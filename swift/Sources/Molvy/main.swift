@@ -312,6 +312,10 @@ func normalizedHotkeyKeycode(storedValue value: Any?) -> CGKeyCode? {
 }
 
 enum TriggerMode: String { case hold, toggle }
+
+let DEFAULT_PASTE_LAST_HOTKEY_KEYCODE: CGKeyCode = 9 // V
+// ⌃⌥V: no Command, so it never overlaps the default Right Command dictation key.
+let DEFAULT_PASTE_LAST_HOTKEY_MODIFIERS: CGEventFlags = [.maskControl, .maskAlternate]
 let TRIGGER_DISPLAY: [TriggerMode: String] = [
     .hold: "Press and hold",
     .toggle: "Press to toggle",
@@ -744,11 +748,15 @@ struct TranscriptHistoryEntry: Codable, Equatable {
     let text: String
     let transcriptionDurationSeconds: Double?
     let asrTiming: ASRTimingBreakdown?
+    /// When the dictation finished. nil for entries saved before Molvy kept it.
+    let createdAt: Date?
 
     init(text: String,
          transcriptionDurationSeconds: Double? = nil,
-         asrTiming: ASRTimingBreakdown? = nil) {
+         asrTiming: ASRTimingBreakdown? = nil,
+         createdAt: Date? = nil) {
         self.text = text
+        self.createdAt = createdAt
         if let duration = transcriptionDurationSeconds,
            duration.isFinite,
            duration >= 0 {
@@ -2721,6 +2729,9 @@ final class Settings: @unchecked Sendable {
     private static let keyEnterHotkeyModifiers = "enter_hotkey_modifiers"
     private static let keyHistoryHotkeyKeycode = "history_hotkey_keycode"
     private static let keyHistoryHotkeyModifiers = "history_hotkey_modifiers"
+    private static let keyPasteLastHotkeyKeycode = "paste_last_hotkey_keycode"
+    private static let keyPasteLastHotkeyModifiers = "paste_last_hotkey_modifiers"
+    private static let keyPasteLastHotkeyEnabled = "paste_last_hotkey_enabled"
     private static let keyPrimaryCompletionBehavior = "primary_completion_behavior_v1"
     private static let keyAlternateCompletionEnabled = "alternate_completion_enabled_v1"
     private static let keyInterfaceLanguage = "interface_language"
@@ -2918,6 +2929,27 @@ final class Settings: @unchecked Sendable {
         historyHotkeyModifiers = choice.requiredModifiers
     }
 
+    /// "Paste last transcript" shortcut, default ⌃⌥V.
+    var pasteLastHotkeyEnabled: Bool {
+        get { defaults.object(forKey: Self.keyPasteLastHotkeyEnabled) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Self.keyPasteLastHotkeyEnabled) }
+    }
+
+    var configuredPasteLastHotkey: HotkeyChoice {
+        let keycode = normalizedHotkeyKeycode(storedValue: defaults.object(forKey: Self.keyPasteLastHotkeyKeycode))
+            ?? DEFAULT_PASTE_LAST_HOTKEY_KEYCODE
+        let modifiers = (defaults.object(forKey: Self.keyPasteLastHotkeyModifiers) as? NSNumber)
+            .map { CGEventFlags(rawValue: $0.uint64Value).intersection(HOTKEY_SHORTCUT_MODIFIER_MASK) }
+            ?? DEFAULT_PASTE_LAST_HOTKEY_MODIFIERS
+        return hotkeyChoice(forKeycode: keycode, modifiers: modifiers)
+    }
+
+    func setConfiguredPasteLastHotkey(_ choice: HotkeyChoice) {
+        defaults.set(Int(choice.keycode), forKey: Self.keyPasteLastHotkeyKeycode)
+        defaults.set(NSNumber(value: choice.requiredModifiers.intersection(HOTKEY_SHORTCUT_MODIFIER_MASK).rawValue),
+                     forKey: Self.keyPasteLastHotkeyModifiers)
+    }
+
     var interfaceLanguage: InterfaceLanguage {
         get {
             guard let raw = defaults.string(forKey: Self.keyInterfaceLanguage),
@@ -2999,7 +3031,8 @@ final class Settings: @unchecked Sendable {
                     return TranscriptHistoryEntry(
                         text: text,
                         transcriptionDurationSeconds: entry.transcriptionDurationSeconds,
-                        asrTiming: entry.asrTiming
+                        asrTiming: entry.asrTiming,
+                        createdAt: entry.createdAt
                     )
                 }
                 return limitedTranscriptHistoryArchive(cleaned)
@@ -3015,7 +3048,8 @@ final class Settings: @unchecked Sendable {
                     return TranscriptHistoryEntry(
                         text: text,
                         transcriptionDurationSeconds: entry.transcriptionDurationSeconds,
-                        asrTiming: entry.asrTiming
+                        asrTiming: entry.asrTiming,
+                        createdAt: entry.createdAt
                     )
                 }
             )
@@ -4377,6 +4411,8 @@ enum HotkeyTransitionAction: Equatable, Sendable {
     case releaseAlternate
     case cancel
     case showHistory
+    /// Insert the most recent transcript into the focused field.
+    case pasteLast
     /// Toggle mode: the press was suppressed because the app is busy
     /// (transcription in flight). Does NOT flip toggle state. Lets the
     /// app play feedback so the user knows the press was received.
@@ -4503,6 +4539,7 @@ struct HotkeyTransitionState {
     private var standardShortcutState = HotkeyShortcutState()
     private var enterShortcutState = HotkeyShortcutState()
     private var historyShortcutState = HotkeyShortcutState()
+    private var pasteLastShortcutState = HotkeyShortcutState()
     // In toggle mode, Right Command begins a dictation.  A subsequent
     // Right Option press is the explicit "finish and send" gesture.
     // Keep its own state so the paired modifier release is swallowed too.
@@ -4521,6 +4558,7 @@ struct HotkeyTransitionState {
         standardShortcutState.reset()
         enterShortcutState.reset()
         historyShortcutState.reset()
+        pasteLastShortcutState.reset()
         rightOptionCompletionState.reset()
         compatibleOptionCompletionState.reset()
         fnCompletionState.reset()
@@ -4545,6 +4583,7 @@ struct HotkeyTransitionState {
         alternateCompletionEnabled: Bool = true,
         historyHotkey: HotkeyChoice = hotkeyChoice(forKeycode: RIGHT_COMMAND_KEYCODE,
                                                    modifiers: .maskShift),
+        pasteLastHotkey: HotkeyChoice? = nil,
         triggerMode: TriggerMode,
         isRecording: Bool,
         canStartRecording: Bool = true
@@ -4557,6 +4596,13 @@ struct HotkeyTransitionState {
                                                     isRecording: isRecording,
                                                     historyHotkey: historyHotkey) {
             return history
+        }
+
+        if let pasteLastHotkey,
+           let pasteLast = transitionPasteLastShortcut(for: event,
+                                                       isRecording: isRecording,
+                                                       pasteLastHotkey: pasteLastHotkey) {
+            return pasteLast
         }
 
         if let completion = transitionOptionCompletion(for: event,
@@ -4633,6 +4679,22 @@ struct HotkeyTransitionState {
             return HotkeyTransitionResult(suppress: shortcutResult.suppress,
                                           actions: [.showHistory])
         case .release, .suppress:
+            return shortcutResult.suppress ? .suppressOnly : nil
+        case .pass:
+            return nil
+        }
+    }
+
+    private mutating func transitionPasteLastShortcut(
+        for event: HotkeyEventSnapshot,
+        isRecording: Bool,
+        pasteLastHotkey: HotkeyChoice
+    ) -> HotkeyTransitionResult? {
+        let shortcutResult = pasteLastShortcutState.consume(event, shortcut: pasteLastHotkey)
+        switch shortcutResult.edge {
+        case .press where !isRecording:
+            return HotkeyTransitionResult(suppress: shortcutResult.suppress, actions: [.pasteLast])
+        case .press, .release, .suppress:
             return shortcutResult.suppress ? .suppressOnly : nil
         case .pass:
             return nil
@@ -4751,6 +4813,7 @@ final class HotkeyListener {
     var historyHotkey: HotkeyChoice = hotkeyChoice(forKeycode: RIGHT_COMMAND_KEYCODE,
                                                    modifiers: .maskShift)
     var triggerMode: TriggerMode = .hold
+    var pasteLastHotkey: HotkeyChoice?
 
     /// onPress fires when a recording should start (press in hold mode,
     /// or first press in toggle mode). onRelease fires when it should
@@ -4761,6 +4824,7 @@ final class HotkeyListener {
     var onReleaseAlternate: ((TimeInterval) -> Void)?
     var onCancel: (() -> Void)?
     var onShowHistory: (() -> Void)?
+    var onPasteLast: (() -> Void)?
     /// Toggle mode: a press arrived while the app is busy (transcription
     /// in flight). The toggle did NOT flip. Play feedback so the user
     /// knows the press was received but rejected.
@@ -4862,6 +4926,13 @@ final class HotkeyListener {
         log("HotkeyListener: history hotkey changed → \(choice.name)")
     }
 
+    func setPasteLastHotkey(_ choice: HotkeyChoice?) {
+        guard choice != pasteLastHotkey else { return }
+        pasteLastHotkey = choice
+        transitionState.resetAll()
+        log("HotkeyListener: paste-last hotkey → \(choice?.name ?? "off")")
+    }
+
     func setTriggerMode(_ mode: TriggerMode) {
         guard mode != triggerMode else { return }
         // Reset toggle state when switching modes so we don't get
@@ -4886,6 +4957,7 @@ final class HotkeyListener {
                                                 enterHotkey: enterHotkey,
                                                 alternateCompletionEnabled: alternateCompletionEnabled,
                                                 historyHotkey: historyHotkey,
+                                                pasteLastHotkey: pasteLastHotkey,
                                                 triggerMode: triggerMode,
                                                 isRecording: isRecordingActive?() ?? false,
                                                 canStartRecording: canStartRecording?() ?? true)
@@ -4910,6 +4982,7 @@ final class HotkeyListener {
             case .releaseAlternate: onReleaseAlternate?(detectedAt)
             case .cancel: onCancel?()
             case .showHistory: onShowHistory?()
+            case .pasteLast: onPasteLast?()
             case .rejectedBusyPress: onRejectedBusyPress?()
             }
         }
@@ -8547,6 +8620,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         hotkey.onCancel = { [weak self] in self?.cancelActiveRecording(reason: "escape") }
         hotkey.onShowHistory = { [weak self] in self?.toggleHistoryOverlay() }
+        hotkey.onPasteLast = { [weak self] in self?.pasteLastTranscript() }
         hotkey.onRejectedBusyPress = { [weak self] in
             guard let self, self.isBusy, self.settings.playFeedbackSounds else { return }
             Sounds.playError()
@@ -8574,6 +8648,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             hotkey.onReleaseAlternate = nil
             hotkey.onCancel = nil
             hotkey.onShowHistory = nil
+            hotkey.onPasteLast = nil
         hotkey.onRejectedBusyPress = nil
             hotkey.isRecordingActive = nil
             hotkey.canStartRecording = nil
@@ -8642,6 +8717,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkey.setEnterHotkey(settings.configuredEnterHotkey)
         hotkey.setAlternateCompletionEnabled(settings.alternateCompletionEnabled)
         hotkey.setHistoryHotkey(settings.configuredHistoryHotkey)
+        hotkey.setPasteLastHotkey(settings.pasteLastHotkeyEnabled ? settings.configuredPasteLastHotkey : nil)
         hotkey.setTriggerMode(settings.triggerMode)
         startStartup(reason: "launch")
     }
@@ -8782,7 +8858,14 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkey.setEnterHotkey(settings.configuredEnterHotkey)
         hotkey.setAlternateCompletionEnabled(settings.alternateCompletionEnabled)
         hotkey.setHistoryHotkey(settings.configuredHistoryHotkey)
+        hotkey.setPasteLastHotkey(settings.pasteLastHotkeyEnabled ? settings.configuredPasteLastHotkey : nil)
         hotkey.setTriggerMode(settings.triggerMode)
+        // The control panel can delete history entries; keep the in-memory copy in sync.
+        let storedHistory = settings.recentTranscriptEntries
+        if storedHistory != history {
+            history = storedHistory
+            clampHistoryOverlayPage()
+        }
         rebuildMenu()
         if shouldRestartAudioInputForSettingsChange(
             previousPreference: audioInputPreferenceAtLastEngineStart,
@@ -9108,6 +9191,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkey.onReleaseAlternate = nil
         hotkey.onCancel = nil
         hotkey.onShowHistory = nil
+        hotkey.onPasteLast = nil
         hotkey.onRejectedBusyPress = nil
         hotkey.isRecordingActive = nil
         hotkey.canStartRecording = nil
@@ -9201,6 +9285,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkey.onReleaseAlternate = nil
         hotkey.onCancel = nil
         hotkey.onShowHistory = nil
+        hotkey.onPasteLast = nil
         hotkey.onRejectedBusyPress = nil
         hotkey.isRecordingActive = nil
         hotkey.canStartRecording = nil
@@ -9310,6 +9395,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkey.onReleaseAlternate = nil
         hotkey.onCancel = nil
         hotkey.onShowHistory = nil
+        hotkey.onPasteLast = nil
         hotkey.onRejectedBusyPress = nil
         hotkey.isRecordingActive = nil
         hotkey.canStartRecording = nil
@@ -9371,6 +9457,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkey.onReleaseAlternate = nil
         hotkey.onCancel = nil
         hotkey.onShowHistory = nil
+        hotkey.onPasteLast = nil
         hotkey.onRejectedBusyPress = nil
         hotkey.isRecordingActive = nil
         hotkey.canStartRecording = nil
@@ -9427,6 +9514,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkey.onReleaseAlternate = nil
         hotkey.onCancel = nil
         hotkey.onShowHistory = nil
+        hotkey.onPasteLast = nil
         hotkey.onRejectedBusyPress = nil
         hotkey.isRecordingActive = nil
         hotkey.canStartRecording = nil
@@ -10666,6 +10754,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkey.onReleaseAlternate = nil
         hotkey.onCancel = nil
         hotkey.onShowHistory = nil
+        hotkey.onPasteLast = nil
         hotkey.onRejectedBusyPress = nil
         hotkey.isRecordingActive = nil
         hotkey.canStartRecording = nil
@@ -10936,7 +11025,8 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let entry = TranscriptHistoryEntry(
             text: text,
             transcriptionDurationSeconds: transcriptionDurationSeconds,
-            asrTiming: asrTiming
+            asrTiming: asrTiming,
+            createdAt: Date()
         )
         let next = limitedTranscriptHistoryArchive([entry] + history)
         guard next != history else { return }
@@ -10965,6 +11055,36 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func historyClicked(_ sender: NSMenuItem) {
         guard let s = sender.representedObject as? String else { return }
         copyHistoryText(s)
+    }
+
+    /// ⌃⌥V by default: insert the newest transcript into the focused field again.
+    /// Uses the same guarded insertion as a dictation; falls back to the result window.
+    private func pasteLastTranscript() {
+        guard !isRecording, !isBusy, !isTerminating else { return }
+        guard let text = history.first?.text, !text.isEmpty else {
+            if settings.playFeedbackSounds { Sounds.playError() }
+            log("paste last: history is empty")
+            return
+        }
+        guard missingPermissions().isEmpty else {
+            presentUninsertedResult(text, uncertain: false)
+            return
+        }
+        let target = DictationInsertionTarget.capture()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await SafeDictationInsertion.perform(
+                text,
+                target: target,
+                sendReturn: false,
+                delayMilliseconds: self.settings.enterDelayMilliseconds,
+                isCurrent: { !self.isTerminating && !self.isRecording }
+            )
+            if outcome != .confirmed {
+                self.presentUninsertedResult(text, uncertain: outcome == .dispatched)
+            }
+            log("paste last: \(text.count) chars, outcome \(outcome)")
+        }
     }
 
     private func copyHistoryText(_ text: String) {
@@ -15035,12 +15155,15 @@ enum ControlPanelShortcutKind: Int {
     case dictation = 0
     case alternateCompletion = 1
     case history = 2
+    case pasteLast = 3
 }
 
 struct ControlPanelSettingsDraft: Equatable {
     var dictationHotkey: HotkeyChoice
     var alternateCompletionHotkey: HotkeyChoice
     var historyHotkey: HotkeyChoice
+    var pasteLastHotkey: HotkeyChoice
+    var pasteLastEnabled: Bool
     var primaryCompletionBehavior: DictationCompletionBehavior
     var alternateCompletionEnabled: Bool
     var enterDelayMilliseconds: Int
@@ -15065,6 +15188,8 @@ struct ControlPanelSettingsDraft: Equatable {
         dictationHotkey = settings.configuredHotkey
         alternateCompletionHotkey = settings.configuredEnterHotkey
         historyHotkey = settings.configuredHistoryHotkey
+        pasteLastHotkey = settings.configuredPasteLastHotkey
+        pasteLastEnabled = settings.pasteLastHotkeyEnabled
         primaryCompletionBehavior = settings.primaryCompletionBehavior
         alternateCompletionEnabled = settings.alternateCompletionEnabled
         enterDelayMilliseconds = settings.enterDelayMilliseconds

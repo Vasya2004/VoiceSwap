@@ -746,6 +746,7 @@ enum MolvySelfTest {
         try testRepeatedHistoryTriggerDebounce()
         try testHistoryChordShowsOverlay()
         try testConfigurableHistoryShortcut()
+        try testPasteLastShortcut()
         try testOptionCommandEnterChordStopsWithEnter()
         try testEnterShortcutModeSelection()
         try testTogglePressFlipsOnceAndReleaseIsNoOp()
@@ -4928,6 +4929,53 @@ enum MolvySelfTest {
                              isRecording: true),
             equals: .suppressOnly,
             "a configurable history shortcut should suppress its paired release"
+        )
+    }
+
+    private static func testPasteLastShortcut() throws {
+        let rightCommand = hotkeyChoice(forKeycode: RIGHT_COMMAND_KEYCODE)
+        let pasteLast = hotkeyChoice(forKeycode: DEFAULT_PASTE_LAST_HOTKEY_KEYCODE,
+                                     modifiers: DEFAULT_PASTE_LAST_HOTKEY_MODIFIERS)
+        let commandControl = CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue
+
+        var state = HotkeyTransitionState()
+        try expect(
+            state.transition(for: event(.keyDown, keycode: DEFAULT_PASTE_LAST_HOTKEY_KEYCODE, flags: commandControl),
+                             hotkey: rightCommand,
+                             pasteLastHotkey: pasteLast,
+                             triggerMode: .toggle,
+                             isRecording: false),
+            equals: HotkeyTransitionResult(suppress: true, actions: [.pasteLast]),
+            "the paste-last shortcut should paste the newest transcript when idle"
+        )
+        try expect(
+            state.transition(for: event(.keyUp, keycode: DEFAULT_PASTE_LAST_HOTKEY_KEYCODE),
+                             hotkey: rightCommand,
+                             pasteLastHotkey: pasteLast,
+                             triggerMode: .toggle,
+                             isRecording: false),
+            equals: .suppressOnly,
+            "the paste-last shortcut should suppress its paired release"
+        )
+
+        var recording = HotkeyTransitionState()
+        let duringRecording = recording.transition(
+            for: event(.keyDown, keycode: DEFAULT_PASTE_LAST_HOTKEY_KEYCODE, flags: commandControl),
+            hotkey: rightCommand,
+            pasteLastHotkey: pasteLast,
+            triggerMode: .toggle,
+            isRecording: true)
+        try expect(duringRecording.actions.contains(.pasteLast), equals: false,
+                   "the paste-last shortcut must not paste while recording")
+
+        var disabled = HotkeyTransitionState()
+        try expect(
+            disabled.transition(for: event(.keyDown, keycode: DEFAULT_PASTE_LAST_HOTKEY_KEYCODE, flags: commandControl),
+                                hotkey: rightCommand,
+                                triggerMode: .toggle,
+                                isRecording: false).actions.contains(.pasteLast),
+            equals: false,
+            "a disabled paste-last shortcut should pass the keys to the app"
         )
     }
 

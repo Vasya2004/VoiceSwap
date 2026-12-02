@@ -29,6 +29,9 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
     weak var correctionSourceField: NSTextField?
     weak var correctionReplacementField: NSTextField?
     var autosaveScheduled = false
+    var micTester: MicLevelTester?
+    weak var micLevelMeter: MicLevelMeterView?
+    var micTestStopWorkItem: DispatchWorkItem?
     var refreshTimer: Timer?
     var serviceOperation: ControlPanelServiceOperation?
     var serviceOperationStartedAt: TimeInterval = 0
@@ -72,6 +75,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopMicTest()
         hotkeyRecorder?.cancel()
         hotkeyRecorder = nil
         refreshTimer?.invalidate()
@@ -1440,16 +1444,17 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     func settingsValidationMessage(_ draft: ControlPanelSettingsDraft) -> String? {
-        let shortcuts = draft.alternateCompletionEnabled
+        var shortcuts = draft.alternateCompletionEnabled
             ? [draft.dictationHotkey, draft.alternateCompletionHotkey, draft.historyHotkey]
             : [draft.dictationHotkey, draft.historyHotkey]
+        if draft.pasteLastEnabled { shortcuts.append(draft.pasteLastHotkey) }
         for firstIndex in shortcuts.indices {
             for secondIndex in shortcuts.indices where secondIndex > firstIndex {
                 let first = shortcuts[firstIndex]
                 let second = shortcuts[secondIndex]
                 if hotkeysConflict(first, second) {
-                    return t("Сочетания для диктовки, завершения и истории должны отличаться.",
-                             "Dictation, finish, and history shortcuts must be different.")
+                    return t("Все сочетания клавиш должны отличаться друг от друга.",
+                             "All shortcuts must be different from each other.")
                 }
                 if hotkeyIsModifierPrefix(first, of: second)
                     || hotkeyIsModifierPrefix(second, of: first) {
@@ -1960,6 +1965,8 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
             recorderTitle = t("Дополнительное сочетание завершения", "Alternative Finish Shortcut")
         case .history:
             recorderTitle = t("Новое сочетание для истории", "New History Shortcut")
+        case .pasteLast:
+            recorderTitle = t("Сочетание «Вставить последнюю»", "Paste Last Transcript Shortcut")
         }
         let recorder = HotkeyRecorderController(language: language,
                                                 titleOverride: recorderTitle) { [weak self] selected in
@@ -1977,6 +1984,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
             case .dictation: draft.dictationHotkey = selected
             case .alternateCompletion: draft.alternateCompletionHotkey = selected
             case .history: draft.historyHotkey = selected
+            case .pasteLast: draft.pasteLastHotkey = selected
             }
             self.settingsDraft = draft
             self.refreshSettingsWindow()
@@ -2255,6 +2263,8 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         settings.setConfiguredHotkey(draft.dictationHotkey)
         settings.setConfiguredEnterHotkey(draft.alternateCompletionHotkey)
         settings.setConfiguredHistoryHotkey(draft.historyHotkey)
+        settings.setConfiguredPasteLastHotkey(draft.pasteLastHotkey)
+        settings.pasteLastHotkeyEnabled = draft.pasteLastEnabled
         settings.primaryCompletionBehavior = draft.primaryCompletionBehavior
         settings.alternateCompletionEnabled = draft.alternateCompletionEnabled
         settings.enterDelayMilliseconds = draft.enterDelayMilliseconds

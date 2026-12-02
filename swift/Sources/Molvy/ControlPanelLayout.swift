@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 
 /// The Molvy window: a sidebar of everyday sections and a settings sheet over it.
 /// Layout follows the design system (https://claude.ai/artifact/Rkpd1HR6CxudbG81kwMbLm).
@@ -325,9 +326,14 @@ extension MolvyControlPanelApp {
         search.action = #selector(historySearchChanged(_:))
         search.controlSize = .large
 
-        let hint = uiLabel(t("Окно истории поверх приложений: \(localizedHotkeyName(settings.configuredHistoryHotkey, language: language)). Хранится только на этом Mac.",
-                             "History over any app: \(localizedHotkeyName(settings.configuredHistoryHotkey, language: language)). Kept only on this Mac."),
-                           size: 12, color: MolvyBrand.inkMuted)
+        let historyKey = localizedHotkeyName(settings.configuredHistoryHotkey, language: language)
+        let pasteKey = localizedHotkeyName(settings.configuredPasteLastHotkey, language: language)
+        let hint = uiLabel(settings.pasteLastHotkeyEnabled
+            ? t("\(pasteKey) вставляет последнюю диктовку, \(historyKey) открывает историю поверх приложений. Хранится только на этом Mac.",
+                "\(pasteKey) pastes the last dictation, \(historyKey) opens history over any app. Kept only on this Mac.")
+            : t("\(historyKey) открывает историю поверх приложений. Хранится только на этом Mac.",
+                "\(historyKey) opens history over any app. Kept only on this Mac."),
+            size: 12, color: MolvyBrand.inkMuted)
 
         let list = uiColumn(spacing: 0)
         historyListStack = list
@@ -348,10 +354,10 @@ extension MolvyControlPanelApp {
                                             detail: nil, accessories: [])]))
             return
         }
-        list.addFullWidth(uiCard(matches.map { historyRow($0.element, index: $0.offset) }))
+        list.addFullWidth(uiCard(matches.map { historyRow($0.element, index: $0.offset, deletable: true) }))
     }
 
-    func historyRow(_ entry: TranscriptHistoryEntry, index: Int) -> NSView {
+    func historyRow(_ entry: TranscriptHistoryEntry, index: Int, deletable: Bool = false) -> NSView {
         let text = uiLabel(entry.text, size: 13)
         text.maximumNumberOfLines = 3
         text.lineBreakMode = .byTruncatingTail
@@ -363,7 +369,22 @@ extension MolvyControlPanelApp {
         let copy = iconButton("doc.on.doc", label: t("Копировать", "Copy"), action: #selector(copyHistoryEntryClicked(_:)))
         copy.tag = index
         copy.setContentHuggingPriority(.required, for: .horizontal)
-        let row = NSStackView(views: [text, NSView(), copy])
+        var views: [NSView] = []
+        if let createdAt = entry.createdAt {
+            let time = uiLabel(formattedHistoryTime(createdAt), size: 12, color: MolvyBrand.inkFaint)
+            time.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            time.setContentHuggingPriority(.required, for: .horizontal)
+            time.widthAnchor.constraint(greaterThanOrEqualToConstant: deletable ? 96 : 44).isActive = true
+            views.append(time)
+        }
+        views += [text, NSView(), copy]
+        if deletable {
+            let delete = iconButton("trash", label: t("Удалить", "Delete"), action: #selector(deleteHistoryEntryClicked(_:)))
+            delete.tag = index
+            delete.setContentHuggingPriority(.required, for: .horizontal)
+            views.append(delete)
+        }
+        let row = NSStackView(views: views)
         row.orientation = .horizontal
         row.alignment = .top
         row.spacing = 12
@@ -522,7 +543,16 @@ extension MolvyControlPanelApp {
         sheet.addSubview(nav)
 
         let column = uiColumn(spacing: 16, insets: NSEdgeInsets(top: 22, left: 28, bottom: 28, right: 28))
-        settingsPaneViews(pane).forEach { column.addFullWidth($0) }
+        var paneViews = settingsPaneViews(pane)
+        // Invalid settings are not saved; say so on every pane, not only on Shortcuts.
+        if pane != .shortcuts, let draft = settingsDraft, let message = settingsValidationMessage(draft) {
+            let link = linkButton(t("Открыть «Клавиши»", "Open Shortcuts"), action: #selector(selectSettingsPaneClicked(_:)))
+            link.tag = ControlPanelSettingsPane.shortcuts.rawValue
+            paneViews.insert(uiCard([uiRow(symbol: "exclamationmark.triangle.fill", symbolColor: MolvyBrand.danger,
+                                           title: t("Изменения не сохраняются", "Changes are not saved"),
+                                           detail: message, accessories: [link])]), at: 1)
+        }
+        paneViews.forEach { column.addFullWidth($0) }
         limitWrappingLabels(in: column, to: 250)
         let scroll = scrollContainer(for: column)
         settingsScrollView = scroll
@@ -581,6 +611,7 @@ extension MolvyControlPanelApp {
                 hotkeyRow(title: t("Окно истории", "History window"), shortcut: draft.historyHotkey, kind: .history,
                           toolTip: t("Открыть или закрыть последние транскрипции.",
                                      "Open or close recent transcriptions.")),
+                pasteLastRow(draft),
                 uiRow(symbol: nil, title: t("Отменить запись", "Cancel recording"),
                       detail: t("Во время записи. Текст не вставится.", "While recording. Nothing is inserted."),
                       accessories: [keyCap("Esc", size: 12)]),
@@ -612,7 +643,7 @@ extension MolvyControlPanelApp {
                     uiCard([aiCleanupSection(draft)])]
         case .audio:
             return [paneTitle(t("Звук", "Audio")),
-                    uiCard([microphoneSettingsRow(draft)]),
+                    uiCard([microphoneSettingsRow(draft), micTestRow()]),
                     uiCard([toggleRow(title: t("Звуки начала и конца", "Start and stop sounds"),
                                       detail: t("Короткий сигнал при старте, завершении и ошибке.",
                                                 "A short cue when recording starts, stops, or fails."),
@@ -765,6 +796,7 @@ extension MolvyControlPanelApp {
     }
 
     func openSettings(_ pane: ControlPanelSettingsPane) {
+        if pane != .audio { stopMicTest() }
         captureAISettingsFields()
         if settingsDraft == nil { settingsDraft = ControlPanelSettingsDraft(settings: settings) }
         settingsPane = pane
@@ -774,6 +806,7 @@ extension MolvyControlPanelApp {
     }
 
     func closeSettings() {
+        stopMicTest()
         captureAISettingsFields()
         applySettingsDraft()
         hotkeyRecorder?.cancel()
@@ -857,6 +890,127 @@ extension MolvyControlPanelApp {
             lastRenderFingerprint = ""
             refresh(force: true)
         }
+    }
+
+    func pasteLastRow(_ draft: ControlPanelSettingsDraft) -> NSView {
+        let toggle = NSSwitch()
+        toggle.state = draft.pasteLastEnabled ? .on : .off
+        toggle.isEnabled = serviceOperation == nil
+        toggle.target = self
+        toggle.action = #selector(togglePasteLastEnabled(_:))
+        let button = panelButton(localizedHotkeyName(draft.pasteLastHotkey, language: language),
+                                 action: #selector(recordDictationShortcutClicked(_:)),
+                                 enabled: draft.pasteLastEnabled && serviceOperation == nil,
+                                 toolTip: t("Изменить сочетание", "Change the shortcut"))
+        button.tag = ControlPanelShortcutKind.pasteLast.rawValue
+        button.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        return uiRow(symbol: nil, title: t("Вставить последнюю диктовку", "Paste last transcript"),
+                     detail: t("Ещё раз вставляет последний текст в активное поле.",
+                               "Inserts the latest text into the focused field again."),
+                     accessories: [toggle, button])
+    }
+
+    func micTestRow() -> NSView {
+        let meter = MicLevelMeterView()
+        meter.widthAnchor.constraint(equalToConstant: 126).isActive = true
+        meter.heightAnchor.constraint(equalToConstant: 12).isActive = true
+        micLevelMeter = micTester == nil ? nil : meter
+        let testing = micTester != nil
+        let button = panelButton(testing ? t("Стоп", "Stop") : t("Проверить", "Test"),
+                                 action: #selector(micTestClicked(_:)))
+        return uiRow(symbol: nil, title: t("Проверка микрофона", "Microphone check"),
+                     detail: testing ? t("Скажите что-нибудь — полоска должна двигаться.",
+                                         "Say something — the bar should move.")
+                                     : t("Звук никуда не записывается.", "Nothing is recorded."),
+                     accessories: [meter, button])
+    }
+
+    @objc func togglePasteLastEnabled(_ sender: NSSwitch) {
+        var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
+        draft.pasteLastEnabled = sender.state == .on
+        settingsDraft = draft
+        refreshSettingsWindow()
+    }
+
+    @objc func deleteHistoryEntryClicked(_ sender: NSButton) {
+        let entries = settings.recentTranscriptEntries
+        guard entries.indices.contains(sender.tag) else { return }
+        settings.recentTranscriptEntries = transcriptHistoryArchive(entries, removing: sender.tag)
+        _ = settings.refreshFromDisk()
+        notifySettingsChanged()
+        lastRenderFingerprint = ""
+        refresh(force: true)
+    }
+
+    @objc func micTestClicked(_ sender: NSButton) {
+        if micTester != nil {
+            stopMicTest()
+            refreshSettingsWindow()
+            return
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            break
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
+                Task { @MainActor [weak self] in
+                    guard granted, let self else { return }
+                    self.micTestClicked(sender)
+                }
+            }
+            return
+        default:
+            showError(title: t("Нет доступа к микрофону", "No microphone access"),
+                      detail: t("Разрешите Molvy доступ к микрофону в разделе «Разрешения».",
+                                "Allow microphone access for Molvy in Permissions."))
+            return
+        }
+        let draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
+        let deviceID = draft.inputDevicePreference.isEmpty ? nil
+            : audioInputDevice(matching: draft.inputDevicePreference)?.id
+        let tester = MicLevelTester()
+        do {
+            try tester.start(deviceID: deviceID) { level in
+                Task { @MainActor [weak self] in self?.micLevelMeter?.level = CGFloat(level) }
+            }
+        } catch {
+            showError(title: t("Не удалось проверить микрофон", "Microphone check failed"),
+                      detail: error.localizedDescription)
+            return
+        }
+        micTester = tester
+        let stop = DispatchWorkItem { [weak self] in
+            guard let self, self.micTester === tester else { return }
+            self.stopMicTest()
+            self.refreshSettingsWindow()
+        }
+        micTestStopWorkItem = stop
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: stop)
+        refreshSettingsWindow()
+    }
+
+    func stopMicTest() {
+        micTestStopWorkItem?.cancel()
+        micTestStopWorkItem = nil
+        micTester?.stop()
+        micTester = nil
+        micLevelMeter = nil
+    }
+
+    func formattedHistoryTime(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: language == .russian ? "ru_RU" : "en_US")
+        if calendar.isDateInToday(date) {
+            formatter.dateFormat = "HH:mm"
+            return formatter.string(from: date)
+        }
+        if calendar.isDateInYesterday(date) {
+            formatter.dateFormat = "HH:mm"
+            return t("вчера ", "yesterday ") + formatter.string(from: date)
+        }
+        formatter.dateFormat = language == .russian ? "d MMM, HH:mm" : "MMM d, HH:mm"
+        return formatter.string(from: date)
     }
 
     // MARK: - Building blocks
