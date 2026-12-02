@@ -1,11 +1,12 @@
 // Renders the Molvy app icon and menu bar icon.
-// The mark: a soft tech-orange capsule holding a "voice → text" sign
+// The mark: a glassy tech-orange capsule holding a "voice → text" sign
 // (a short wave turning into dots).
 //
 // Usage (from the repository root): swift icon/render-final.swift
 // Writes icon/Molvy-1024.png, icon/Molvy.icns and swift/Resources/molvy-menubar{,@2x}.png.
 import AppKit
 import CoreGraphics
+import CoreImage
 
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 guard FileManager.default.fileExists(atPath: root.appendingPathComponent("swift/Package.swift").path) else {
@@ -43,11 +44,16 @@ struct Style {
     var tileTop: UInt32 = 0xFFFFFF
     var tileBottom: UInt32 = 0xEDF0F4
     var glowBlur: CGFloat = 40
+    /// Glass capsule: no halo, slightly feathered edge, soft inner rim light and shade.
+    var glass = false
 }
 
 let styles: [String: Style] = [
     "coral": Style(darkTile: false, core: 0xFFC9B5, mid: 0xFF6A45, edge: 0xFF6A45, glow: 0xF0552A, glowAlpha: 0.35),
     "tech-light": Style(darkTile: false, core: 0xFFB066, mid: 0xFF5A00, edge: 0xC23A00, glow: 0xE85002, glowAlpha: 0.45),
+    "tech-light-soft": Style(darkTile: false, core: 0xFFB066, mid: 0xFF5A00, edge: 0xC23A00, glow: 0xE85002, glowAlpha: 0.18, glowBlur: 22),
+    "tech-light-flat": Style(darkTile: false, core: 0xFFB066, mid: 0xFF5A00, edge: 0xC23A00, glow: 0x000000, glowAlpha: 0.0),
+    "tech-glass": Style(darkTile: false, core: 0xFFB066, mid: 0xFF5A00, edge: 0xC23A00, glow: 0x000000, glowAlpha: 0, glass: true),
     "tech-dark": Style(darkTile: true, core: 0xFFB066, mid: 0xFF5A00, edge: 0x8A2A0A, glow: 0xFF5A00, glowAlpha: 0.7),
     "silk": Style(darkTile: false, core: 0xFFE2D2, mid: 0xF15A3A, edge: 0xA6301F, glow: 0xF15A3A, glowAlpha: 0.4,
                   tileTop: 0xFFFDFB, tileBottom: 0xF3EEEA),
@@ -57,7 +63,7 @@ let styles: [String: Style] = [
                         tileTop: 0xFFFFFF, tileBottom: 0xF5F2F0, glowBlur: 90),
     "ember-dark": Style(darkTile: true, core: 0xFFD2A0, mid: 0xE85002, edge: 0x661F1A, glow: 0xE85002, glowAlpha: 0.85),
 ]
-let styleName = ProcessInfo.processInfo.environment["MOLVY_ICON_STYLE"] ?? "tech-light"
+let styleName = ProcessInfo.processInfo.environment["MOLVY_ICON_STYLE"] ?? "tech-glass"
 let style = styles[styleName]!
 
 // MARK: - Sign: three bars then three dots, centred on `center`.
@@ -102,6 +108,12 @@ func drawAppIcon(_ c: CGContext) {
         c.restoreGState()
     }
 
+    if style.glass {
+        drawGlassCapsule(c)
+        c.addPath(voiceSign(center: CGPoint(x: 512, y: 512), unit: 1)); c.setFillColor(rgb(0xFFFFFF)); c.fillPath()
+        return
+    }
+
     // Capsule: radial gradient from a hot core (top-left) to the edge colour, with a tinted glow.
     let pill = capsule(pillRect)
     c.saveGState(); c.addPath(tilePath); c.clip()
@@ -117,6 +129,60 @@ func drawAppIcon(_ c: CGContext) {
     c.restoreGState()
 
     c.addPath(voiceSign(center: CGPoint(x: 512, y: 512), unit: 1)); c.setFillColor(rgb(0xFFFFFF)); c.fillPath()
+}
+
+/// Grayscale mask of the capsule with its edge feathered by `radius` (1024-canvas units).
+func featheredMask(pixels px: Int, radius: CGFloat) -> CGImage {
+    let s = CGFloat(px) / 1024
+    let gray = CGColorSpaceCreateDeviceGray()
+    let m = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: gray,
+                      bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+    m.scaleBy(x: s, y: s); m.addPath(capsule(pillRect.insetBy(dx: radius * 0.5, dy: radius * 0.5)))
+    m.setFillColor(gray: 1, alpha: 1); m.fillPath()
+    let input = CIImage(cgImage: m.makeImage()!)
+    let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: Double(radius * s / 2)).cropped(to: input.extent)
+    let rgba = CIContext().createCGImage(blurred, from: input.extent)!
+    let out = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: gray,
+                        bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+    out.draw(rgba, in: CGRect(x: 0, y: 0, width: px, height: px))
+    return out.makeImage()!
+}
+
+/// Shadow cast inward from outside the capsule: a rim light or shade on the inner edge.
+func innerShadow(_ c: CGContext, _ pill: CGPath, offset dy: CGFloat, blur: CGFloat, color: CGColor, scale s: CGFloat) {
+    c.saveGState(); c.addPath(pill); c.clip()
+    c.setShadow(offset: CGSize(width: 0, height: dy * s), blur: blur * s, color: color)
+    let ring = CGMutablePath(); ring.addRect(pillRect.insetBy(dx: -200, dy: -200))
+    ring.addPath(capsule(pill.boundingBox.insetBy(dx: -3, dy: -3)))  // hole a bit larger than the clip: no dark seam
+    c.addPath(ring); c.setFillColor(rgb(0x000000)); c.fillPath(using: .evenOdd)
+    c.restoreGState()
+}
+
+func drawGlassCapsule(_ c: CGContext) {
+    let s = c.userSpaceToDeviceSpaceTransform.a   // shadows and blur work in device pixels
+    let px = Int((1024 * s).rounded())
+
+    // Barely-there contact shadow so the capsule sits on the tile without a halo.
+    c.saveGState()
+    c.setShadow(offset: CGSize(width: 0, height: -4 * s), blur: 10 * s, color: rgb(0x000000, 0.10))
+    c.addPath(capsule(pillRect.insetBy(dx: 6, dy: 6))); c.setFillColor(rgb(style.mid)); c.fillPath()
+    c.restoreGState()
+
+    // Body with a softly feathered edge.
+    c.saveGState()
+    c.clip(to: CGRect(x: 0, y: 0, width: 1024, height: 1024), mask: featheredMask(pixels: px, radius: 4))
+    let light = CGPoint(x: pillRect.minX + pillRect.width * 0.35, y: pillRect.maxY - pillRect.height * 0.3)
+    c.drawRadialGradient(gradient([(style.core, 1, 0), (style.mid, 1, 0.45), (style.edge, 1, 1)]),
+                         startCenter: light, startRadius: 0,
+                         endCenter: CGPoint(x: pillRect.midX, y: pillRect.midY),
+                         endRadius: max(pillRect.width, pillRect.height) * 0.62, options: [.drawsAfterEndLocation])
+    c.restoreGState()
+
+    // Glass: thin light rim all round, brighter on top, gentle shade at the bottom.
+    let inner = capsule(pillRect.insetBy(dx: 3, dy: 3))
+    innerShadow(c, inner, offset: 0, blur: 16, color: rgb(0xFFFFFF, 0.45), scale: s)
+    innerShadow(c, inner, offset: -10, blur: 18, color: rgb(0xFFE6D2, 0.55), scale: s)
+    innerShadow(c, inner, offset: 12, blur: 26, color: rgb(style.edge, 0.45), scale: s)
 }
 
 // MARK: - Menu bar template: solid capsule with the sign cut out.
