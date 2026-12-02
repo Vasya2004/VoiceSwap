@@ -658,6 +658,7 @@ extension MolvyControlPanelApp {
                                       detail: t("Капсула во время записи и распознавания.",
                                                 "A capsule while recording and transcribing."),
                                       option: .showWaveform, isOn: draft.showRecordingWaveform),
+                            idleIndicatorRow(enabled: draft.showRecordingWaveform && draft.hudAnimationStyle == .molvy),
                             popupRow(title: t("Вид", "Style"),
                                      detail: t("Как выглядит индикатор во время записи.", "How the indicator looks."),
                                      selectedValue: draft.hudAnimationStyle.rawValue,
@@ -923,6 +924,24 @@ extension MolvyControlPanelApp {
                                          "Say something — the bar should move.")
                                      : t("Звук никуда не записывается.", "Nothing is recorded."),
                      accessories: [meter, button])
+    }
+
+    func idleIndicatorRow(enabled: Bool) -> NSView {
+        let toggle = NSSwitch()
+        toggle.state = settings.showIdleRecordingHUD ? .on : .off
+        toggle.isEnabled = enabled
+        toggle.target = self
+        toggle.action = #selector(toggleIdleIndicator(_:))
+        return uiRow(symbol: nil, title: t("Показывать в покое", "Show when idle"),
+                     detail: t("Маленькая капсула внизу экрана между диктовками. Только для «Капсулы Molvy».",
+                               "A small capsule at the bottom of the screen between dictations. Molvy capsule only."),
+                     accessories: [toggle])
+    }
+
+    @objc func toggleIdleIndicator(_ sender: NSSwitch) {
+        settings.showIdleRecordingHUD = sender.state == .on
+        _ = settings.refreshFromDisk()
+        notifySettingsChanged()
     }
 
     @objc func togglePasteLastEnabled(_ sender: NSSwitch) {

@@ -672,6 +672,8 @@ enum RecordingHUDSize: String, CaseIterable {
 
 /// Стиль индикатора записи. Неактивный индикатор не показывается ни в одном стиле.
 enum RecordingHUDAnimationStyle: String, CaseIterable {
+    /// Тёмная стеклянная капсула со светящимся оранжевым шаром и столбиками; в покое — «пипка».
+    case molvy
     /// Капсула с колеблющимися столбиками (исходный вид).
     case bars
     /// Светящиеся переплетающиеся волны без плашки.
@@ -682,6 +684,7 @@ enum RecordingHUDAnimationStyle: String, CaseIterable {
     /// Базовый размер при масштабе 1.0 (умножается на `visualScale`).
     var baseSize: NSSize {
         switch self {
+        case .molvy: return NSSize(width: 128, height: 40)
         case .bars: return RECORDING_HUD_BASE_SIZE
         case .glow: return NSSize(width: 200, height: 60)
         case .listening: return NSSize(width: 196, height: 34)
@@ -2748,6 +2751,7 @@ final class Settings: @unchecked Sendable {
     private static let keyRecordingHUDBackgroundStyle = "recording_hud_background_style"
     private static let keyRecordingHUDSize = "recording_hud_size"
     private static let keyRecordingHUDAnimationStyle = "recording_hud_animation_style"
+    private static let keyShowIdleRecordingHUD = "recording_hud_show_idle"
     private static let legacyKeyShowRecordingIndicator = "show_recording_indicator"
     private static let keyMuteWhileRecording = "mute_while_recording"
     private static let keyPlayFeedbackSounds = "play_feedback_sounds"
@@ -3092,6 +3096,12 @@ final class Settings: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Self.keyDidImportDictationUsageLog) }
     }
 
+    /// Keep a small resting capsule at the bottom of the screen between dictations (Molvy style only).
+    var showIdleRecordingHUD: Bool {
+        get { defaults.object(forKey: Self.keyShowIdleRecordingHUD) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Self.keyShowIdleRecordingHUD) }
+    }
+
     var showRecordingWaveform: Bool {
         get {
             if defaults.object(forKey: Self.keyShowRecordingWaveform) != nil {
@@ -3165,7 +3175,7 @@ final class Settings: @unchecked Sendable {
         get {
             guard let raw = defaults.string(forKey: Self.keyRecordingHUDAnimationStyle),
                   let style = RecordingHUDAnimationStyle(rawValue: raw) else {
-                return .bars
+                return .molvy
             }
             return style
         }
@@ -8667,6 +8677,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         isReady = true
+        defer { refreshIdleRecordingHUD() }
         startupStatusTitle = "Ready"
         startupFailure = nil
         clearSpeechModelStartupProgress()
@@ -8860,6 +8871,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkey.setHistoryHotkey(settings.configuredHistoryHotkey)
         hotkey.setPasteLastHotkey(settings.pasteLastHotkeyEnabled ? settings.configuredPasteLastHotkey : nil)
         hotkey.setTriggerMode(settings.triggerMode)
+        refreshIdleRecordingHUD()
         // The control panel can delete history entries; keep the in-memory copy in sync.
         let storedHistory = settings.recentTranscriptEntries
         if storedHistory != history {
@@ -9781,6 +9793,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let panel = recordingHUDPanel ?? makeRecordingHUDPanel()
         recordingHUDPanel = panel
         let shouldAnimate = !panel.isVisible || (recordingHUDView?.revealProgress ?? 0) < 1
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.ignoresMouseEvents = false
         if let view = recordingHUDView {
             configureRecordingHUDView(view)
@@ -9843,9 +9856,13 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let finish: () -> Void = { [weak self] in
             self?.recordingHUDView?.revealProgress = 0
             self?.recordingHUDView?.level = 0
-            // В неактивном состоянии индикатора на экране нет совсем.
-            self?.recordingHUDPanel?.orderOut(nil)
             self?.stopRecordingHUDMotion()
+            // Без «пипки» в покое индикатора на экране нет совсем.
+            if self?.idleRecordingHUDEnabled == true, self?.isReady == true {
+                self?.refreshIdleRecordingHUD()
+            } else {
+                self?.recordingHUDPanel?.orderOut(nil)
+            }
         }
         if wasVisible, (recordingHUDView?.revealProgress ?? 0) > 0 {
             startRecordingHUDRevealAnimation(from: recordingHUDView?.revealProgress ?? 1,
@@ -9937,6 +9954,41 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         view.transcribingColor = .white
         view.backgroundStyle = .dark
         view.interfaceLanguage = settings.interfaceLanguage
+        // Hands-free (toggle) shows cancel/stop buttons; push-to-talk stays compact.
+        view.showsControls = settings.triggerMode == .toggle
+        view.showsIdleNub = idleRecordingHUDEnabled
+    }
+
+    /// The resting capsule is shown only for the Molvy style, when the indicator is on.
+    private var idleRecordingHUDEnabled: Bool {
+        settings.showRecordingWaveform
+            && settings.showIdleRecordingHUD
+            && settings.recordingHUDAnimationStyle == .molvy
+    }
+
+    /// Shows the resting capsule while Molvy is ready and idle; hides it otherwise.
+    private func refreshIdleRecordingHUD() {
+        guard !isTerminating, !isRecording, !isBusy else { return }
+        guard idleRecordingHUDEnabled, isReady else {
+            if recordingHUDView?.revealProgress ?? 0 <= 0.001 {
+                recordingHUDPanel?.orderOut(nil)
+            }
+            return
+        }
+        let panel = recordingHUDPanel ?? makeRecordingHUDPanel()
+        recordingHUDPanel = panel
+        if let view = recordingHUDView {
+            configureRecordingHUDView(view)
+            view.revealProgress = 0
+            view.level = 0
+            view.needsDisplay = true
+        }
+        panel.ignoresMouseEvents = true
+        // Not over full-screen video while idle.
+        panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle]
+        panel.setFrame(recordingHUDFrame(size: recordingHUDExpandedSize), display: true)
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
     }
 
     private func animateRecordingHUDIn(_ panel: NSPanel) {

@@ -1249,6 +1249,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     func localizedHUDAnimationName(_ style: RecordingHUDAnimationStyle) -> String {
         switch style {
+        case .molvy: return t("Капсула Molvy", "Molvy capsule")
         case .bars: return t("Капсула со столбиками", "Capsule with bars")
         case .glow: return t("Светящаяся волна", "Glowing wave")
         case .listening: return t("Строка «Слушаю…»", "“Listening…” bar")

@@ -50,6 +50,10 @@ final class RecordingHUDView: NSView {
         finishButton.toolTip = localizedText("Завершить диктовку", "Finish dictation", language: interfaceLanguage)
         cancelButton.setAccessibilityLabel(cancelButton.toolTip)
         finishButton.setAccessibilityLabel(finishButton.toolTip)
+        if animationStyle == .molvy {
+            layoutMolvyControls()
+            return
+        }
         let diameter = 20 * visualScale
         let inset = 10 * visualScale
         cancelButton.frame = NSRect(x: inset, y: bounds.midY - diameter / 2, width: diameter, height: diameter)
@@ -88,7 +92,19 @@ final class RecordingHUDView: NSView {
     }
 
     /// Стиль анимации индикатора во время записи.
-    var animationStyle: RecordingHUDAnimationStyle = .bars {
+    /// Molvy style: cancel/stop buttons while recording hands-free (toggle mode).
+    var showsControls = true {
+        didSet { if oldValue != showsControls { needsLayout = true; needsDisplay = true } }
+    }
+    /// Molvy style: draw the small resting capsule when the indicator is hidden.
+    var showsIdleNub = false {
+        didSet { if oldValue != showsIdleNub { needsDisplay = true } }
+    }
+    /// Animated capsule width for the Molvy style (points), eased toward the mode's width.
+    fileprivate var molvyWidth: CGFloat = 0
+    fileprivate var molvyLastDrawAt: TimeInterval = 0
+
+    var animationStyle: RecordingHUDAnimationStyle = .molvy {
         didSet {
             if oldValue != animationStyle { needsDisplay = true }
         }
@@ -141,6 +157,7 @@ final class RecordingHUDView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         switch animationStyle {
+        case .molvy: drawMolvyCapsule()
         case .bars: drawFloatingWaveformOnly()
         case .glow: drawGlowWave()
         case .listening: drawListeningBar()
@@ -401,6 +418,282 @@ final class RecordingHUDView: NSView {
         }
     }
 
+}
+
+// MARK: - Стиль Molvy: стеклянная капсула с оранжевым шаром
+
+extension RecordingHUDView {
+    private var molvyControlsVisible: Bool { showsControls && mode == .recording }
+
+    /// Width of the capsule for the current mode, in points.
+    private func molvyTargetWidth() -> CGFloat {
+        let s = visualScale
+        switch mode {
+        case .recording: return (molvyControlsVisible ? 106 : 66) * s
+        case .transcribing: return 62 * s
+        case .success, .error: return 26 * s
+        }
+    }
+
+    private var molvyHeight: CGFloat { 26 * visualScale }
+
+    private func molvyCapsuleRect(reveal: CGFloat) -> NSRect {
+        let s = visualScale
+        let grow = smootherstep(0, 1, reveal)
+        let width = 28 * s + (molvyWidth - 28 * s) * grow
+        let height = 7 * s + (molvyHeight - 7 * s) * grow
+        var rect = NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+        if mode == .error {
+            let age = modeAgeSeconds
+            rect.origin.x += sin(age * 42) * 2.5 * s * exp(-age * 4)
+        }
+        return rect
+    }
+
+    private var modeAgeSeconds: CGFloat {
+        transcribingElapsedOverride.map { mode == .transcribing ? $0 : 1 }
+            ?? CGFloat(max(0, ProcessInfo.processInfo.systemUptime - modeChangedAt))
+    }
+
+    fileprivate func drawMolvyCapsule() {
+        let s = visualScale
+        let now = ProcessInfo.processInfo.systemUptime
+        let target = molvyTargetWidth()
+        let dt = min(0.05, max(0, now - molvyLastDrawAt))
+        molvyLastDrawAt = now
+        if molvyWidth <= 0 || transcribingElapsedOverride != nil {
+            molvyWidth = target
+        } else {
+            molvyWidth += (target - molvyWidth) * CGFloat(1 - exp(-dt * 12))
+            if abs(target - molvyWidth) > 0.25 {
+                needsLayout = true
+                DispatchQueue.main.async { [weak self] in self?.needsDisplay = true }
+            }
+        }
+
+        let reveal = max(0, min(1, revealProgress))
+        guard reveal > 0.001 else {
+            if showsIdleNub { drawMolvyGlass(molvyCapsuleRect(reveal: 0), alpha: 0.78) }
+            return
+        }
+        let rect = molvyCapsuleRect(reveal: reveal)
+        drawMolvyGlass(rect, alpha: 1)
+
+        let contentAlpha = smootherstep(0.45, 1, reveal)
+        guard contentAlpha > 0.001, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).addClip()
+        context.setAlpha(contentAlpha)
+        defer { context.restoreGState() }
+
+        switch mode {
+        case .recording, .transcribing:
+            let morph = mode == .transcribing ? smootherstep(0, 0.35, modeAgeSeconds) : 0
+            let leading = molvyControlsVisible ? (4 + 18 + 7) * s : 7 * s
+            let orbRadius = 7 * s
+            let breathe = 1 + 0.05 * sin(phase * 0.9) + 0.12 * CGFloat(max(0, min(1, level))) * (1 - morph)
+            let orbCenter = NSPoint(x: rect.minX + leading + orbRadius, y: rect.midY)
+            drawMolvyOrb(center: orbCenter, radius: orbRadius * breathe, peach: morph)
+            drawMolvyBarsAndDots(startX: orbCenter.x + orbRadius + 7 * s, centerY: rect.midY, morph: morph)
+        case .success:
+            drawMolvyCheck(center: NSPoint(x: rect.midX, y: rect.midY), progress: smootherstep(0, 0.32, modeAgeSeconds))
+        case .error:
+            let stemWidth = 2.4 * s
+            let stem = NSRect(x: rect.midX - stemWidth / 2, y: rect.midY - 6.5 * s, width: stemWidth, height: 8 * s)
+            MolvyBrand.hudWarning.setFill()
+            NSBezierPath(roundedRect: stem, xRadius: stemWidth / 2, yRadius: stemWidth / 2).fill()
+            NSBezierPath(ovalIn: NSRect(x: rect.midX - 1.3 * s, y: rect.midY + 3.6 * s, width: 2.6 * s, height: 2.6 * s)).fill()
+        }
+    }
+
+    /// Dark glass: black at the top, lighter toward the bottom, with a fine rim.
+    private func drawMolvyGlass(_ rect: NSRect, alpha: CGFloat) {
+        guard let context = NSGraphicsContext.current?.cgContext,
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
+        let s = visualScale
+        let radius = rect.height / 2
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+
+        context.saveGState()
+        context.setAlpha(alpha)
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 9 * s
+        shadow.shadowOffset = NSSize(width: 0, height: -2.5 * s)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.38)
+        shadow.set()
+        NSColor(srgbRed: 0.03, green: 0.03, blue: 0.03, alpha: 0.97).setFill()
+        path.fill()
+        context.restoreGState()
+
+        context.saveGState()
+        context.setAlpha(alpha)
+        path.addClip()
+        let colors = [NSColor(srgbRed: 0.02, green: 0.02, blue: 0.02, alpha: 0.97),
+                      NSColor(srgbRed: 0.09, green: 0.09, blue: 0.09, alpha: 0.97),
+                      NSColor(srgbRed: 0.40, green: 0.39, blue: 0.38, alpha: 0.97)].map(\.cgColor) as CFArray
+        if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 0.42, 1]) {
+            // The view is flipped: minY is the top edge.
+            context.drawLinearGradient(gradient, start: CGPoint(x: rect.midX, y: rect.minY),
+                                       end: CGPoint(x: rect.midX, y: rect.maxY), options: [])
+        }
+        // Lower rim light, like light caught in the bottom of the glass.
+        if let rim = CGGradient(colorsSpace: space,
+                                colors: [NSColor.white.withAlphaComponent(0).cgColor,
+                                         NSColor.white.withAlphaComponent(0.34).cgColor] as CFArray,
+                                locations: [0, 1]) {
+            let inner = NSBezierPath(roundedRect: rect.insetBy(dx: 0.6 * s, dy: 0.6 * s),
+                                     xRadius: radius - 0.6 * s, yRadius: radius - 0.6 * s)
+            context.saveGState()
+            context.setLineWidth(1.1 * s)
+            context.addPath(inner.cgPathForHUD)
+            context.replacePathWithStrokedPath()
+            context.clip()
+            context.drawLinearGradient(rim, start: CGPoint(x: rect.midX, y: rect.midY),
+                                       end: CGPoint(x: rect.midX, y: rect.maxY), options: [])
+            context.restoreGState()
+        }
+        context.restoreGState()
+
+        context.saveGState()
+        context.setAlpha(alpha)
+        NSColor.white.withAlphaComponent(0.10).setStroke()
+        path.lineWidth = 0.6 * s
+        path.stroke()
+        context.restoreGState()
+    }
+
+    /// Lit glass orb in the brand gradient (orange → peach), peach while transcribing.
+    private func drawMolvyOrb(center: NSPoint, radius: CGFloat, peach: CGFloat) {
+        guard let context = NSGraphicsContext.current?.cgContext,
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
+        let s = visualScale
+        let rect = NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        let start = MolvyBrand.accent.blended(withFraction: peach, of: MolvyBrand.accentCore) ?? MolvyBrand.accent
+        context.saveGState()
+        let glow = NSShadow()
+        glow.shadowBlurRadius = 6 * s
+        glow.shadowOffset = .zero
+        glow.shadowColor = MolvyBrand.accent.withAlphaComponent(0.35)
+        glow.set()
+        MolvyBrand.accent.setFill()
+        NSBezierPath(ovalIn: rect).fill()
+        context.restoreGState()
+
+        context.saveGState()
+        NSBezierPath(ovalIn: rect).addClip()
+        let colors = [start.cgColor, start.cgColor, MolvyBrand.accentCore.cgColor] as CFArray
+        if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 0.25, 1]) {
+            context.drawLinearGradient(gradient, start: CGPoint(x: rect.minX, y: rect.minY),
+                                       end: CGPoint(x: rect.maxX, y: rect.maxY), options: [])
+        }
+        // Soft highlight in the upper left, as on a glass bead.
+        if let shine = CGGradient(colorsSpace: space,
+                                  colors: [NSColor.white.withAlphaComponent(0.42).cgColor,
+                                           NSColor.white.withAlphaComponent(0).cgColor] as CFArray,
+                                  locations: [0, 1]) {
+            let spot = CGPoint(x: rect.minX + radius * 0.7, y: rect.minY + radius * 0.6)
+            context.drawRadialGradient(shine, startCenter: spot, startRadius: 0,
+                                       endCenter: spot, endRadius: radius * 0.75, options: [])
+        }
+        context.restoreGState()
+        NSColor(srgbRed: 1, green: 0.945, blue: 0.9, alpha: 0.7).setStroke()
+        let rim = NSBezierPath(ovalIn: rect.insetBy(dx: 0.4 * s, dy: 0.4 * s))
+        rim.lineWidth = 0.7 * s
+        rim.stroke()
+    }
+
+    /// Five light bars that follow the voice; while transcribing they fold into three dots.
+    private func drawMolvyBarsAndDots(startX: CGFloat, centerY: CGFloat, morph: CGFloat) {
+        let s = visualScale
+        let audio = pow(CGFloat(max(0, min(1, level))), 0.8)
+        let envelope: [CGFloat] = [0.55, 0.82, 1, 0.82, 0.55]
+        let barWidth = 3 * s, gap = 3 * s
+        let minHeight = 4 * s, maxHeight = 15 * s
+        if morph < 0.999 {
+            for index in 0..<5 {
+                let i = CGFloat(index)
+                let wobble = abs(sin(phase * 1.25 + i * 1.1))
+                let idle = 0.10 + 0.06 * abs(sin(phase * 0.5 + i))
+                let activity = min(1, idle + audio * envelope[index] * (0.45 + 0.55 * wobble))
+                let height = (minHeight + (maxHeight - minHeight) * activity) * (1 - morph) + 4 * s * morph
+                let x = startX + i * (barWidth + gap)
+                let rect = NSRect(x: x, y: centerY - height / 2, width: barWidth, height: height)
+                NSColor(white: 0.93, alpha: 0.92 * (1 - morph)).setFill()
+                NSBezierPath(roundedRect: rect, xRadius: barWidth / 2, yRadius: barWidth / 2).fill()
+            }
+        }
+        if morph > 0.001 {
+            let dotRadius = 2.2 * s, spacing = 7 * s
+            for index in 0..<3 {
+                let wave = max(0, sin(phase * 1.6 - CGFloat(index) * 0.9))
+                let alpha = (0.35 + 0.65 * wave) * morph
+                let x = startX + 1.5 * s + CGFloat(index) * spacing + (1 - morph) * 4 * s
+                NSColor(white: 0.95, alpha: alpha).setFill()
+                NSBezierPath(ovalIn: NSRect(x: x, y: centerY - dotRadius - wave * 1.2 * s,
+                                            width: dotRadius * 2, height: dotRadius * 2)).fill()
+            }
+        }
+    }
+
+    private func drawMolvyCheck(center: NSPoint, progress: CGFloat) {
+        let s = visualScale
+        let points = [NSPoint(x: center.x - 5 * s, y: center.y),
+                      NSPoint(x: center.x - 1.5 * s, y: center.y + 3.5 * s),
+                      NSPoint(x: center.x + 5.5 * s, y: center.y - 4 * s)]
+        let first = hypot(points[1].x - points[0].x, points[1].y - points[0].y)
+        let second = hypot(points[2].x - points[1].x, points[2].y - points[1].y)
+        var remaining = progress * (first + second)
+        let path = NSBezierPath()
+        path.move(to: points[0])
+        let a = min(1, remaining / first)
+        path.line(to: NSPoint(x: points[0].x + (points[1].x - points[0].x) * a,
+                              y: points[0].y + (points[1].y - points[0].y) * a))
+        remaining -= first
+        if remaining > 0 {
+            let b = min(1, remaining / second)
+            path.line(to: NSPoint(x: points[1].x + (points[2].x - points[1].x) * b,
+                                  y: points[1].y + (points[2].y - points[1].y) * b))
+        }
+        path.lineWidth = 2.2 * s
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        MolvyBrand.hudSuccess.setStroke()
+        path.stroke()
+    }
+
+    /// Cancel (left) and stop (right) inside the capsule while recording hands-free.
+    fileprivate func layoutMolvyControls() {
+        let s = visualScale
+        if molvyWidth <= 0 { molvyWidth = molvyTargetWidth() }
+        let rect = molvyCapsuleRect(reveal: max(0, min(1, revealProgress)))
+        let diameter = 18 * s
+        cancelButton.frame = NSRect(x: rect.minX + 4 * s, y: rect.midY - diameter / 2, width: diameter, height: diameter)
+        finishButton.frame = NSRect(x: rect.maxX - 4 * s - diameter, y: rect.midY - diameter / 2,
+                                    width: diameter, height: diameter)
+        let symbols = NSImage.SymbolConfiguration(pointSize: 8 * s, weight: .bold)
+        cancelButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(symbols)
+        finishButton.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 7 * s, weight: .bold))
+        cancelButton.layer?.backgroundColor = NSColor(white: 0.24, alpha: 1).cgColor
+        cancelButton.contentTintColor = NSColor(white: 0.9, alpha: 1)
+        finishButton.layer?.backgroundColor = MolvyBrand.accent.cgColor
+        finishButton.contentTintColor = .white
+        let opacity = smootherstep(0.55, 1, revealProgress)
+        let target = molvyTargetWidth()
+        let settled = abs(target - molvyWidth) < 2 * s
+        for button in [cancelButton, finishButton] {
+            button.layer?.cornerRadius = diameter / 2
+            button.alphaValue = opacity
+            button.isHidden = opacity <= 0.001 || !molvyControlsVisible || !settled
+            button.isEnabled = revealProgress >= 0.95 && molvyControlsVisible
+        }
+    }
+}
+
+private extension NSBezierPath {
+    /// CGPath for drawing with Core Graphics (macOS 14 has `cgPath`, kept local for clarity).
+    var cgPathForHUD: CGPath { cgPath }
 }
 
 let RECORDING_HUD_EXPORT_ARGUMENT = "--export-hud-animation"
@@ -748,8 +1041,9 @@ let RECORDING_HUD_STILL_ARGUMENT = "--render-hud-still"
 /// Аргументы: <стиль> <режим: recording|transcribing|error> <уровень 0…1> <фаза> <фон: dark|light> <файл.png>
 @MainActor
 func renderRecordingHUDStill(arguments: [String]) throws {
+    let styleName = arguments.first?.replacingOccurrences(of: "+controls", with: "") ?? ""
     guard arguments.count == 6,
-          let style = RecordingHUDAnimationStyle(rawValue: arguments[0]),
+          let style = RecordingHUDAnimationStyle(rawValue: styleName),
           let level = Float(arguments[2]), let phase = Double(arguments[3]) else {
         throw NSError(domain: "MolvyHUDStill", code: 1,
                       userInfo: [NSLocalizedDescriptionKey: "usage: --render-hud-still <bars|glow|listening> <recording|transcribing|success|error> <level> <phase> <dark|light> <out.png>"])
@@ -766,11 +1060,13 @@ func renderRecordingHUDStill(arguments: [String]) throws {
     view.recordingColor = .white
     view.transcribingColor = .white
     view.backgroundStyle = .dark
+    view.showsControls = arguments[0].hasSuffix("+controls")
+    view.showsIdleNub = true
     view.mode = mode
     view.level = level
     view.phase = CGFloat(phase)
-    view.revealProgress = 1
-    view.transcribingElapsedOverride = mode == .transcribing ? CGFloat(phase / 10) : nil
+    view.revealProgress = arguments[1] == "idle" ? 0 : 1
+    view.transcribingElapsedOverride = CGFloat(phase / 10)
 
     guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
                                         pixelsWide: Int(canvas.width * pixelScale),
