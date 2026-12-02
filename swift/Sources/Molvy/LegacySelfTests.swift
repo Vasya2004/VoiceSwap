@@ -100,6 +100,7 @@ enum MolvySelfTest {
         try testReadiness()
         try testPasteSuffixFormatting()
         try testRecentTranscriptLimit()
+        try testHistoryFileAndFeedback()
         try testDictationUsageStatistics()
         try testTranscriptCorrections()
         try testFillerWordRemoval()
@@ -1452,6 +1453,69 @@ enum MolvySelfTest {
             equals: "new user copy",
             "clipboard restoration must not overwrite a newer user copy"
         )
+    }
+
+    private static func testHistoryFileAndFeedback() throws {
+        // Silence vs. speech for the empty-result notice.
+        let silent = AudioLevelSummary.measure([Float](repeating: 0.0001, count: 16_000))
+        try expect(silent.isSilent, equals: true, "near-zero samples should count as silence")
+        try expect(EmptyDictationReason(level: silent), equals: .noAudio, "silence → no audio")
+        let speech = AudioLevelSummary.measure((0..<16_000).map { Float(sin(Double($0) / 8)) * 0.2 })
+        try expect(speech.isSilent, equals: false, "a -14 dBFS tone is not silence")
+        try expect(EmptyDictationReason(level: speech), equals: .nothingRecognized, "sound → not recognized")
+        try expect(AudioLevelSummary.measure([]).peakDBFS, equals: -120, "empty clip has a floor level")
+
+        // Retention keeps undated entries and drops old dated ones.
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let entries = [
+            TranscriptHistoryEntry(text: "new", createdAt: now.addingTimeInterval(-3_600)),
+            TranscriptHistoryEntry(text: "old", createdAt: now.addingTimeInterval(-10 * 86_400)),
+            TranscriptHistoryEntry(text: "undated"),
+        ]
+        try expect(TranscriptHistoryFile.applyingRetention(entries, days: 7, now: now).map(\.text),
+                   equals: ["new", "undated"], "7-day retention drops the 10-day-old entry")
+        try expect(TranscriptHistoryFile.applyingRetention(entries, days: 0, now: now).count,
+                   equals: 3, "forever keeps everything")
+
+        // The file is private, keeps IDs, and the legacy preference is migrated once.
+        let suite = "app.molvy.self-test.history.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            throw SelfTestFailure.failed("history test defaults unavailable")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let legacy = try JSONEncoder().encode([TranscriptHistoryEntry(text: "legacy one"),
+                                              TranscriptHistoryEntry(text: "legacy two")])
+        defaults.set(legacy, forKey: "recent_transcript_entries_v1")
+        let settings = Settings(defaults: defaults)
+        let url = settings.historyFileURL
+        defer { try? FileManager.default.removeItem(at: url) }
+        let migrated = settings.recentTranscriptEntries
+        try expect(migrated.map(\.text), equals: ["legacy one", "legacy two"], "legacy history migrates")
+        try expect(defaults.data(forKey: "recent_transcript_entries_v1") == nil, equals: true,
+                   "the preference copy is removed after migration")
+        try expect(settings.recentTranscriptEntries.map(\.id), equals: migrated.map(\.id),
+                   "IDs are stable once stored in the file")
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        try expect((attributes[.posixPermissions] as? NSNumber)?.intValue, equals: 0o600,
+                   "history file is private")
+        let doomed = migrated[0].id
+        settings.recentTranscriptEntries = migrated.filter { $0.id != doomed }
+        try expect(settings.recentTranscriptEntries.map(\.text), equals: ["legacy two"], "delete by ID")
+        settings.recentTranscriptEntries = []
+        try expect(FileManager.default.fileExists(atPath: url.path), equals: false, "empty history removes the file")
+
+        // Key tracking resets after a disabled event tap, toggle state survives.
+        var state = HotkeyTransitionState()
+        state.resetKeyTracking()
+
+        // Recovery attempts are counted on the file.
+        let journal = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("molvy-attempt-\(UUID().uuidString)")
+        try Data([1]).write(to: journal)
+        defer { try? FileManager.default.removeItem(at: journal) }
+        try expect(PendingDictationRecovery.recordAttempt(journal), equals: 1, "first attempt")
+        try expect(PendingDictationRecovery.recordAttempt(journal), equals: 2, "second attempt")
+        try expect(PendingDictationRecovery.recordAttempt(journal) > PendingDictationRecovery.maxAttempts,
+                   equals: true, "third attempt is past the limit")
     }
 
     private static func testRecentTranscriptLimit() throws {

@@ -37,13 +37,13 @@ extension MolvyControlPanelApp {
     }
 
     func hubFingerprint() -> String {
-        let entries = settings.recentTranscriptEntries
+        let entries = visibleHistoryEntries
         let todayKey = dictationUsageDayKey(for: Date(), calendar: .current)
         let today = settings.dailyDictationUsage.first { $0.day == todayKey }
         return [String(hubSection.rawValue),
                 String(settingsPane?.rawValue ?? -1),
                 String(entries.count),
-                String(entries.first?.text.hashValue ?? 0),
+                entries.map(\.id.uuidString).joined().hashValue.description,
                 String(settings.transcriptCorrections.count),
                 String(today?.characterCount ?? 0),
                 todayKey,
@@ -268,7 +268,8 @@ extension MolvyControlPanelApp {
               "\($0.dictationCount) dictations · \(formattedMinutes($0.audioSeconds)) of speech · \(formattedInteger($0.characterCount)) characters")
         } ?? t("ни одной диктовки", "no dictations yet")
 
-        let entries = Array(settings.recentTranscriptEntries.prefix(5))
+        let allEntries = visibleHistoryEntries
+        let entries = Array(allEntries.prefix(5))
         var rows: [NSView] = entries.enumerated().map { historyRow($0.element, index: $0.offset) }
         if rows.isEmpty {
             rows = [uiRow(symbol: nil, title: t("Здесь появятся ваши диктовки", "Your dictations will appear here"),
@@ -280,7 +281,7 @@ extension MolvyControlPanelApp {
         recent.addFullWidth(captionRow(t("Последние диктовки", "Recent dictations"),
                                        trailing: "\(t("Сегодня", "Today")): \(todayText)"))
         recent.addFullWidth(uiCard(rows))
-        if settings.recentTranscriptEntries.count > entries.count {
+        if allEntries.count > entries.count {
             let more = linkButton(t("Вся история →", "All history →"), action: #selector(selectHubSectionClicked(_:)))
             more.tag = ControlPanelHubSection.history.rawValue
             recent.addArrangedSubview(more)
@@ -344,7 +345,7 @@ extension MolvyControlPanelApp {
     func fillHistoryList(_ list: NSStackView) {
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let query = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = settings.recentTranscriptEntries.enumerated().filter {
+        let matches = visibleHistoryEntries.enumerated().filter {
             query.isEmpty || $0.element.text.localizedCaseInsensitiveContains(query)
         }
         if matches.isEmpty {
@@ -367,7 +368,7 @@ extension MolvyControlPanelApp {
         text.setContentHuggingPriority(.defaultLow, for: .horizontal)
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let copy = iconButton("doc.on.doc", label: t("Копировать", "Copy"), action: #selector(copyHistoryEntryClicked(_:)))
-        copy.tag = index
+        copy.identifier = NSUserInterfaceItemIdentifier(entry.id.uuidString)
         copy.setContentHuggingPriority(.required, for: .horizontal)
         var views: [NSView] = []
         if let createdAt = entry.createdAt {
@@ -380,7 +381,7 @@ extension MolvyControlPanelApp {
         views += [text, NSView(), copy]
         if deletable {
             let delete = iconButton("trash", label: t("Удалить", "Delete"), action: #selector(deleteHistoryEntryClicked(_:)))
-            delete.tag = index
+            delete.identifier = NSUserInterfaceItemIdentifier(entry.id.uuidString)
             delete.setContentHuggingPriority(.required, for: .horizontal)
             views.append(delete)
         }
@@ -640,7 +641,9 @@ extension MolvyControlPanelApp {
                                                 "“Um”, “uh” and similar fillers."),
                                       option: .removeFillerWords, isOn: draft.removeFillerWords)]),
                     sectionCaption(t("ИИ-правка", "AI cleanup")),
-                    uiCard([aiCleanupSection(draft)])]
+                    uiCard([aiCleanupSection(draft)]),
+                    sectionCaption(t("История", "History")),
+                    uiCard([historyRetentionRow()])]
         case .audio:
             return [paneTitle(t("Звук", "Audio")),
                     uiCard([microphoneSettingsRow(draft), micTestRow()]),
@@ -827,11 +830,19 @@ extension MolvyControlPanelApp {
         if let list = historyListStack { fillHistoryList(list) }
     }
 
-    @objc func copyHistoryEntryClicked(_ sender: NSButton) {
+    /// History as shown: the file's entries minus deletes still on their way to the agent.
+    var visibleHistoryEntries: [TranscriptHistoryEntry] {
         let entries = settings.recentTranscriptEntries
-        guard entries.indices.contains(sender.tag) else { return }
+        let ids = Set(entries.map(\.id))
+        pendingDeletedHistoryIDs.formIntersection(ids)
+        return entries.filter { !pendingDeletedHistoryIDs.contains($0.id) }
+    }
+
+    @objc func copyHistoryEntryClicked(_ sender: NSButton) {
+        guard let raw = sender.identifier?.rawValue,
+              let entry = visibleHistoryEntries.first(where: { $0.id.uuidString == raw }) else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(entries[sender.tag].text, forType: .string)
+        NSPasteboard.general.setString(entry.text, forType: .string)
     }
 
     @objc func addCorrectionClicked(_ sender: Any?) {
@@ -861,6 +872,30 @@ extension MolvyControlPanelApp {
                       detail: error.localizedDescription)
             return
         }
+        _ = settings.refreshFromDisk()
+        notifySettingsChanged()
+        lastRenderFingerprint = ""
+        refresh(force: true)
+    }
+
+    func historyRetentionRow() -> NSView {
+        let popup = NSPopUpButton()
+        popup.target = self
+        popup.action = #selector(selectHistoryRetention(_:))
+        for option in TranscriptHistoryRetention.allCases {
+            popup.addItem(withTitle: option.title(language: language))
+            popup.lastItem?.tag = option.rawValue
+        }
+        popup.selectItem(withTag: settings.historyRetention.rawValue)
+        return uiRow(symbol: "clock.arrow.circlepath", title: t("Хранить историю", "Keep history"),
+                     detail: t("Диктовки хранятся только на этом Mac, в закрытом файле. Старые удаляются автоматически.",
+                               "Dictations stay on this Mac in a private file. Older ones are removed automatically."),
+                     accessories: [popup])
+    }
+
+    @objc func selectHistoryRetention(_ sender: NSPopUpButton) {
+        guard let value = TranscriptHistoryRetention(rawValue: sender.selectedTag()) else { return }
+        settings.historyRetention = value
         _ = settings.refreshFromDisk()
         notifySettingsChanged()
         lastRenderFingerprint = ""
@@ -952,11 +987,15 @@ extension MolvyControlPanelApp {
     }
 
     @objc func deleteHistoryEntryClicked(_ sender: NSButton) {
-        let entries = settings.recentTranscriptEntries
-        guard entries.indices.contains(sender.tag) else { return }
-        settings.recentTranscriptEntries = transcriptHistoryArchive(entries, removing: sender.tag)
-        _ = settings.refreshFromDisk()
-        notifySettingsChanged()
+        guard let raw = sender.identifier?.rawValue, let id = UUID(uuidString: raw) else { return }
+        if MolvyAgentService.isAgentRunning() {
+            // The agent owns the file while it runs; writing here could race its next append.
+            pendingDeletedHistoryIDs.insert(id)
+            DistributedNotificationCenter.default().postNotificationName(
+                HISTORY_DELETE_NOTIFICATION, object: id.uuidString, userInfo: nil, deliverImmediately: true)
+        } else {
+            settings.recentTranscriptEntries = settings.recentTranscriptEntries.filter { $0.id != id }
+        }
         lastRenderFingerprint = ""
         refresh(force: true)
     }

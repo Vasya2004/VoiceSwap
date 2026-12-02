@@ -24,6 +24,9 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
     var hubSection: ControlPanelHubSection = .home
     var settingsPane: ControlPanelSettingsPane?
     var historyQuery = ""
+    var lastTimerRefreshAt: TimeInterval = 0
+    /// Entries the agent was asked to delete; hidden until the history file catches up.
+    var pendingDeletedHistoryIDs = Set<UUID>()
     weak var historyListStack: NSStackView?
     weak var hubScrollView: NSScrollView?
     weak var correctionSourceField: NSTextField?
@@ -61,6 +64,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         NSApp.setActivationPolicy(.regular)
         showWindow()
         startRefreshTimer()
+        installAgentObservers()
         checkForUpdates()
         if settings.agentEnabled && !MolvyAgentService.isAgentLoadedOrRunning() {
             beginServiceOperation(.starting)
@@ -148,6 +152,29 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     @objc func refreshTimerFired(_ timer: Timer) {
+        // The agent announces its changes (see installAgentObservers); the timer is only a
+        // fallback for things nobody announces: permissions granted in System Settings,
+        // an agent that died, the update check. Poll fast only while something is in flight.
+        guard let window, window.isVisible, window.occlusionState.contains(.visible) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let state = AgentRuntimeStateStore.read()
+        let settled = serviceOperation == nil
+            && ["ready", "recording", "transcribing", "stopped"].contains(state?.status ?? "stopped")
+        guard !settled || now - lastTimerRefreshAt >= 5 else { return }
+        lastTimerRefreshAt = now
+        refresh()
+    }
+
+    func installAgentObservers() {
+        let center = DistributedNotificationCenter.default()
+        for name in [AGENT_STATE_CHANGED_NOTIFICATION, HISTORY_CHANGED_NOTIFICATION] {
+            center.addObserver(self, selector: #selector(agentDidAnnounceChange(_:)), name: name, object: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(agentDidAnnounceChange(_:)),
+                                               name: NSWindow.didBecomeKeyNotification, object: nil)
+    }
+
+    @objc func agentDidAnnounceChange(_ notification: Notification) {
         refresh()
     }
 

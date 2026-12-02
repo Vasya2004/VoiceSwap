@@ -41,6 +41,24 @@ struct DictationInsertionTarget {
                     window: rawWindow as! AXUIElement, valueAtStart: value,
                     selectionAtStart: selectedRange(field))
     }
+    /// Why `capture()` found no usable field, for the log (no field contents are included).
+    static func describeUnavailableFocus() -> String {
+        guard AXIsProcessTrusted() else { return "accessibility not granted" }
+        guard let app = NSWorkspace.shared.frontmostApplication else { return "no frontmost app" }
+        let bundle = app.bundleIdentifier ?? "pid \(app.processIdentifier)"
+        let application = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(application, 0.2)
+        guard let raw = attribute(application, kAXFocusedUIElementAttribute),
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { return "\(bundle): no focused element" }
+        let field = raw as! AXUIElement
+        let role = attribute(field, kAXRoleAttribute) as? String ?? "?"
+        let subrole = attribute(field, kAXSubroleAttribute) as? String ?? "-"
+        let value = attribute(field, kAXValueAttribute)
+        let valueKind = value == nil ? "none" : (value is String ? "text" : "other")
+        let hasWindow = attribute(field, kAXWindowAttribute) != nil
+        return "\(bundle): role \(role), subrole \(subrole), value \(valueKind), window \(hasWindow ? "yes" : "no")"
+    }
+
     func matches(requireUnchangedContents: Bool = false) -> Bool {
         guard let current = Self.capture(), current.applicationPID == applicationPID,
               CFEqual(field, current.field), CFEqual(window, current.window) else { return false }

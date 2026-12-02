@@ -92,7 +92,7 @@ let RECORDING_HUD_TRANSCRIBING_RESOLVE_SECONDS: TimeInterval = 0.20
 let RECORDING_HUD_TRANSCRIBING_MIN_VISIBLE_SECONDS: TimeInterval = 0.24
 let RECORDING_HUD_TARGET_CACHE_MAX_AGE: TimeInterval = 10 * 60
 let RECORDING_HUD_DISPLAY_LINK_MIN_FPS: Float = 60
-let RECORDING_HUD_DISPLAY_LINK_MAX_FPS: Float = 120
+let RECORDING_HUD_DISPLAY_LINK_MAX_FPS: Float = 60
 let RECORDING_HUD_RECORDING_BASE_PHASE_SPEED: CGFloat = 16.96
 let RECORDING_HUD_RECORDING_LEVEL_PHASE_SPEED: CGFloat = 10.08
 let RECORDING_HUD_TRANSCRIBING_PHASE_SPEED: CGFloat = 10.2
@@ -103,7 +103,9 @@ let HOTKEY_CAPTURE_FAILSAFE_SECONDS: TimeInterval = 45
 let HISTORY_HOTKEY_DEBOUNCE_SECONDS: TimeInterval = 0.25
 let DICTATION_ERROR_FLASH_SECONDS: TimeInterval = 1.5  // how long the menu-bar icon flags a dropped dictation before returning to idle
 let AUDIO_START_RETRY_DELAYS_SECONDS: [UInt64] = [1, 3, 8]
-let AUDIO_IDLE_STOP_DELAY_SECONDS: TimeInterval = 5
+/// Keep the input open this long after a dictation so the next one starts warm
+/// (a cold start can drop the first moments of speech).
+let AUDIO_IDLE_STOP_DELAY_SECONDS: TimeInterval = 30
 let AUDIO_CONFIGURATION_CHANGE_SUPPRESSION_SECONDS: TimeInterval = 1
 let MODEL_DOWNLOAD_HEADROOM_BYTES: Int64 = 500 * 1024 * 1024
 
@@ -743,16 +745,21 @@ struct ASRTimingBreakdown: Codable, Equatable, Sendable {
 }
 
 struct TranscriptHistoryEntry: Codable, Equatable {
+    /// Stable identity for deletes across processes. Entries saved before Molvy kept IDs
+    /// get one when they are first read and then keep it in the history file.
+    let id: UUID
     let text: String
     let transcriptionDurationSeconds: Double?
     let asrTiming: ASRTimingBreakdown?
     /// When the dictation finished. nil for entries saved before Molvy kept it.
     let createdAt: Date?
 
-    init(text: String,
+    init(id: UUID = UUID(),
+         text: String,
          transcriptionDurationSeconds: Double? = nil,
          asrTiming: ASRTimingBreakdown? = nil,
          createdAt: Date? = nil) {
+        self.id = id
         self.text = text
         self.createdAt = createdAt
         if let duration = transcriptionDurationSeconds,
@@ -763,6 +770,28 @@ struct TranscriptHistoryEntry: Codable, Equatable {
             self.transcriptionDurationSeconds = nil
         }
         self.asrTiming = asrTiming
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID(),
+                  text: try container.decode(String.self, forKey: .text),
+                  transcriptionDurationSeconds: try container.decodeIfPresent(Double.self, forKey: .transcriptionDurationSeconds),
+                  asrTiming: try container.decodeIfPresent(ASRTimingBreakdown.self, forKey: .asrTiming),
+                  createdAt: try container.decodeIfPresent(Date.self, forKey: .createdAt))
+    }
+
+    func withText(_ newText: String) -> TranscriptHistoryEntry {
+        TranscriptHistoryEntry(id: id, text: newText, transcriptionDurationSeconds: transcriptionDurationSeconds,
+                               asrTiming: asrTiming, createdAt: createdAt)
+    }
+
+    /// Content equality; the ID is identity, not content, so it is not compared.
+    static func == (lhs: TranscriptHistoryEntry, rhs: TranscriptHistoryEntry) -> Bool {
+        lhs.text == rhs.text
+            && lhs.transcriptionDurationSeconds == rhs.transcriptionDurationSeconds
+            && lhs.asrTiming == rhs.asrTiming
+            && lhs.createdAt == rhs.createdAt
     }
 }
 
@@ -2330,7 +2359,7 @@ func molvyApplicationSupportDirectory() throws -> URL {
     return url
 }
 
-struct AgentRuntimeState: Codable {
+struct AgentRuntimeState: Codable, Equatable {
     var status: String
     var detail: String
     var updatedAt: TimeInterval
@@ -3022,73 +3051,74 @@ final class Settings: @unchecked Sendable {
         set { defaults.set(newValue.rawValue, forKey: Self.keyRecentTranscripts) }
     }
 
-    var recentTranscriptHistory: [String] {
-        get {
-            let stored = defaults.stringArray(forKey: Self.keyRecentTranscriptHistory) ?? []
-            return Array(
-                stored.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                    .prefix(TRANSCRIPT_HISTORY_ARCHIVE_MAX_ENTRIES)
-            )
+    private static let keyHistoryRetentionDays = "history_retention_days"
+    private static let keyHistoryFileToken = "history_file_token"
+
+    /// History older than this is dropped (0 = kept until the entry limit).
+    var historyRetention: TranscriptHistoryRetention {
+        get { TranscriptHistoryRetention(rawValue: defaults.integer(forKey: Self.keyHistoryRetentionDays)) ?? .forever }
+        set { defaults.set(newValue.rawValue, forKey: Self.keyHistoryRetentionDays) }
+    }
+
+    /// The app's history file in Application Support. Settings over any other
+    /// defaults suite (self-tests) get their own temporary file.
+    var historyFileURL: URL {
+        if defaults === UserDefaults.standard,
+           let directory = try? molvyApplicationSupportDirectory() {
+            return directory.appendingPathComponent(TranscriptHistoryFile.fileName)
         }
-        set {
-            let cleaned = Array(
-                newValue.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                    .prefix(TRANSCRIPT_HISTORY_ARCHIVE_MAX_ENTRIES)
-            )
-            if cleaned.isEmpty {
-                defaults.removeObject(forKey: Self.keyRecentTranscriptHistory)
-            } else {
-                defaults.set(cleaned, forKey: Self.keyRecentTranscriptHistory)
-            }
-            defaults.removeObject(forKey: Self.keyRecentTranscriptEntries)
-        }
+        let token = defaults.string(forKey: Self.keyHistoryFileToken) ?? {
+            let token = UUID().uuidString
+            defaults.set(token, forKey: Self.keyHistoryFileToken)
+            return token
+        }()
+        return URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("molvy-history-\(token).json")
+    }
+
+    private static func cleanedHistory(_ entries: [TranscriptHistoryEntry]) -> [TranscriptHistoryEntry] {
+        limitedTranscriptHistoryArchive(entries.compactMap { entry in
+            let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return entry.withText(text)
+        })
     }
 
     var recentTranscriptEntries: [TranscriptHistoryEntry] {
         get {
-            if let data = defaults.data(forKey: Self.keyRecentTranscriptEntries),
-               let decoded = try? JSONDecoder().decode([TranscriptHistoryEntry].self, from: data) {
-                let cleaned = decoded.compactMap { entry -> TranscriptHistoryEntry? in
-                    let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { return nil }
-                    return TranscriptHistoryEntry(
-                        text: text,
-                        transcriptionDurationSeconds: entry.transcriptionDurationSeconds,
-                        asrTiming: entry.asrTiming,
-                        createdAt: entry.createdAt
-                    )
+            let url = historyFileURL
+            let stored: [TranscriptHistoryEntry]
+            if let fromFile = TranscriptHistoryFile.load(from: url) {
+                stored = fromFile
+            } else if let data = defaults.data(forKey: Self.keyRecentTranscriptEntries),
+                      let legacy = try? JSONDecoder().decode([TranscriptHistoryEntry].self, from: data) {
+                // One-time move out of the preferences plist; IDs are fixed from here on.
+                stored = Self.cleanedHistory(legacy)
+                if (try? TranscriptHistoryFile.save(stored, to: url)) != nil {
+                    defaults.removeObject(forKey: Self.keyRecentTranscriptEntries)
+                    defaults.removeObject(forKey: Self.keyRecentTranscriptHistory)
                 }
-                return limitedTranscriptHistoryArchive(cleaned)
+            } else if let legacyTexts = defaults.stringArray(forKey: Self.keyRecentTranscriptHistory) {
+                stored = Self.cleanedHistory(legacyTexts.map { TranscriptHistoryEntry(text: $0) })
+                if (try? TranscriptHistoryFile.save(stored, to: url)) != nil {
+                    defaults.removeObject(forKey: Self.keyRecentTranscriptHistory)
+                }
+            } else {
+                stored = []
             }
-
-            return recentTranscriptHistory.map { TranscriptHistoryEntry(text: $0) }
+            return TranscriptHistoryFile.applyingRetention(Self.cleanedHistory(stored),
+                                                           days: historyRetention.rawValue)
         }
         set {
-            let cleaned = limitedTranscriptHistoryArchive(
-                newValue.compactMap { entry -> TranscriptHistoryEntry? in
-                    let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { return nil }
-                    return TranscriptHistoryEntry(
-                        text: text,
-                        transcriptionDurationSeconds: entry.transcriptionDurationSeconds,
-                        asrTiming: entry.asrTiming,
-                        createdAt: entry.createdAt
-                    )
-                }
-            )
-
-            guard !cleaned.isEmpty else {
-                defaults.removeObject(forKey: Self.keyRecentTranscriptEntries)
-                defaults.removeObject(forKey: Self.keyRecentTranscriptHistory)
-                return
+            let cleaned = TranscriptHistoryFile.applyingRetention(Self.cleanedHistory(newValue),
+                                                                  days: historyRetention.rawValue)
+            do {
+                try TranscriptHistoryFile.save(cleaned, to: historyFileURL)
+            } catch {
+                log("history save failed: \(error.localizedDescription)")
             }
-
-            if let data = try? JSONEncoder().encode(cleaned) {
-                defaults.set(data, forKey: Self.keyRecentTranscriptEntries)
-            }
-            defaults.set(cleaned.map(\.text), forKey: Self.keyRecentTranscriptHistory)
+            defaults.removeObject(forKey: Self.keyRecentTranscriptEntries)
+            defaults.removeObject(forKey: Self.keyRecentTranscriptHistory)
         }
     }
 
@@ -4601,6 +4631,15 @@ struct HotkeyTransitionState {
         toggleActive = false
     }
 
+    /// Forget which keys are held. Used after macOS disabled the event tap
+    /// (timeout or user input): key-up events delivered while it was off are lost,
+    /// so the tracked "down" states can no longer be trusted. Toggle state stays.
+    mutating func resetKeyTracking() {
+        let toggle = toggleActive
+        resetAll()
+        toggleActive = toggle
+    }
+
     /// `canStartRecording` mirrors the app-side guard on handlePress
     /// (ready, not recording, not busy, not terminating). Toggle mode
     /// consults it before flipping state — see the `.toggle` case.
@@ -4978,7 +5017,18 @@ final class HotkeyListener {
             || event.typeRawValue == CGEventType.tapDisabledByUserInput.rawValue {
             if let tap {
                 CGEvent.tapEnable(tap: tap, enable: true)
-                log("HotkeyListener: event tap re-enabled after \(event.typeRawValue)")
+                log("HotkeyListener: event tap re-enabled after \(event.typeRawValue); key state reset")
+            }
+            transitionState.resetKeyTracking()
+            // In hold mode the key-up that should end a recording may have been lost
+            // while the tap was off. Ask the app to finish if the key is no longer held.
+            if triggerMode == .hold, isRecordingActive?() == true {
+                let hotkey = hotkey
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    let held = CGEventSource.keyState(.combinedSessionState, key: hotkey.keycode)
+                    if !held { self?.onRelease?(ProcessInfo.processInfo.systemUptime) }
+                }
             }
             return false
         }
@@ -5167,6 +5217,43 @@ enum PendingDictationRecovery {
             return
         } catch {
             log("pending dictation cleanup failed: \(error.localizedDescription)")
+        }
+    }
+
+    static let maxAttempts = 2
+    private static let attemptsAttribute = "app.molvy.recovery-attempts"
+
+    /// Increments and returns the number of recovery attempts stored on the file.
+    static func recordAttempt(_ url: URL) -> Int {
+        var value: UInt8 = 0
+        _ = getxattr(url.path, attemptsAttribute, &value, 1, 0, XATTR_NOFOLLOW)
+        let next = Int(value) + 1
+        var stored = UInt8(min(next, 255))
+        _ = setxattr(url.path, attemptsAttribute, &stored, 1, 0, XATTR_NOFOLLOW)
+        return next
+    }
+
+    /// Keeps the audio of a dictation that produced no text (newest three, private folder)
+    /// instead of deleting it, so a silent microphone can be diagnosed. Never retried on launch.
+    static func retainUnrecognized(_ url: URL?, keep: Int = 3) {
+        guard let url else { return }
+        let fm = FileManager.default
+        do {
+            let directory = try molvyApplicationSupportDirectory()
+                .appendingPathComponent("Unrecognized", isDirectory: true)
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            let destination = directory.appendingPathComponent(url.lastPathComponent)
+            try fm.moveItem(at: url, to: destination)
+            let kept = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])
+                .sorted {
+                    let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    return a > b
+                }
+            for old in kept.dropFirst(keep) { try? fm.removeItem(at: old) }
+        } catch {
+            remove(url)
         }
     }
 
@@ -8411,7 +8498,7 @@ final class DictationSpeechTimeChartView: NSView {
 }
 
 @MainActor
-final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private struct CachedInsertionTarget {
         let target: FocusedInsertionTargetFrame
         let windowFrame: NSRect?
@@ -8425,6 +8512,10 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private var statusItem: NSStatusItem!
+    /// The status menu is rebuilt only when it opens (or while it is open), not on every state change.
+    private let statusMenu = NSMenu()
+    private var statusMenuIsOpen = false
+    private var lastPublishedAgentState: AgentRuntimeState?
     private var templateImage: NSImage?
     private var recordingImage: NSImage?
     private var errorImage: NSImage?
@@ -8718,6 +8809,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settings.hasActiveRunMarker = true
         restoreUpdateReminderPause()
         history = settings.recentTranscriptEntries
+        settings.recentTranscriptEntries = history  // drops entries past the retention period
         importDictationUsageFromLogIfNeeded()
 
         refreshActivationPolicy()
@@ -8852,6 +8944,30 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                            selector: #selector(externalSettingsDidChange(_:)),
                            name: SETTINGS_CHANGED_NOTIFICATION,
                            object: nil)
+        center.addObserver(self,
+                           selector: #selector(externalHistoryDeleteRequested(_:)),
+                           name: HISTORY_DELETE_NOTIFICATION,
+                           object: nil)
+    }
+
+    /// The control panel asks; the agent is the only process that writes history while it runs.
+    @objc private func externalHistoryDeleteRequested(_ notification: Notification) {
+        guard !isTerminating,
+              let raw = notification.object as? String,
+              let id = UUID(uuidString: raw) else { return }
+        let next = history.filter { $0.id != id }
+        guard next.count != history.count else { return }
+        history = next
+        persistHistory()
+        clampHistoryOverlayPage()
+        log("history entry deleted from the control panel (\(history.count) left)")
+        rebuildMenu()
+    }
+
+    private func persistHistory() {
+        settings.recentTranscriptEntries = history
+        DistributedNotificationCenter.default().postNotificationName(
+            HISTORY_CHANGED_NOTIFICATION, object: nil, userInfo: nil, deliverImmediately: true)
     }
 
     private func removeHotkeyCaptureObservers() {
@@ -8861,6 +8977,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         center.removeObserver(self, name: HOTKEY_CAPTURE_BEGIN_NOTIFICATION, object: nil)
         center.removeObserver(self, name: HOTKEY_CAPTURE_END_NOTIFICATION, object: nil)
         center.removeObserver(self, name: SETTINGS_CHANGED_NOTIFICATION, object: nil)
+        center.removeObserver(self, name: HISTORY_DELETE_NOTIFICATION, object: nil)
     }
 
     @objc private func externalSettingsDidChange(_ notification: Notification) {
@@ -8895,6 +9012,8 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let storedHistory = settings.recentTranscriptEntries
         if storedHistory != history {
             history = storedHistory
+            // Rewrite so entries past a shortened retention leave the disk, not just the view.
+            persistHistory()
             clampHistoryOverlayPage()
         }
         rebuildMenu()
@@ -9153,6 +9272,14 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         for url in pendingURLs {
             guard !Task.isCancelled, !isTerminating else { return }
+            // A recording that crashed the agent twice would otherwise crash every relaunch
+            // (launchd restarts us, the model loads again, the same file is read again).
+            let attempts = PendingDictationRecovery.recordAttempt(url)
+            guard attempts <= PendingDictationRecovery.maxAttempts else {
+                log("pending dictation quarantined after \(attempts - 1) failed attempts")
+                PendingDictationRecovery.retainUnrecognized(url)
+                continue
+            }
             do {
                 let samples = try PendingDictationRecovery.loadSamples(from: url)
                 guard !samples.isEmpty else {
@@ -10297,6 +10424,12 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // (added below) already solves the original "invisible error"
     // problem for users who run silent. Gating the sound avoids
     // unexpected noise during meetings or screen recordings.
+    /// A short explanation above the indicator, for results that would otherwise be silent.
+    private func showDictationNotice(_ text: String) {
+        let frame = recordingHUDPanel?.frame ?? recordingHUDFrame(size: recordingHUDExpandedSize)
+        DictationNoticePanel.shared.show(text, centeredAboveX: frame.midX, y: frame.maxY + 2)
+    }
+
     private func signalDictationFailure() {
         if settings.playFeedbackSounds {
             Sounds.playError()
@@ -10352,6 +10485,9 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         insertionTarget = DictationInsertionTarget.capture()
+        if insertionTarget == nil {
+            log("insertion target unavailable at press (\(DictationInsertionTarget.describeUnavailableFocus())); the result will open in a window")
+        }
         let initialInsertionContext = insertionTargetQueryContext()
         cancelAudioIdleStop()
         var recoveryJournal: PendingDictationJournal?
@@ -10361,14 +10497,26 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !audio.isEngineStarted {
                 suppressAudioConfigurationChangesFromAppEngineUpdate()
             }
+            let audioStartBegan = ProcessInfo.processInfo.systemUptime
+            let wasWarm = audio.isEngineStarted
             try audio.startRecording(inputDevicePreference: settings.inputDevice,
                                      recoveryJournal: recoveryJournal)
+            let audioStartSeconds = ProcessInfo.processInfo.systemUptime - audioStartBegan
+            if audioStartSeconds > 0.03 {
+                log(String(format: "AudioCapture: %@ start took %.0f ms on the main thread",
+                           wasWarm ? "warm" : "cold", audioStartSeconds * 1000))
+            }
         } catch {
             recoveryJournal?.finish()
             PendingDictationRecovery.remove(recoveryJournal?.url)
             stopAudioEngineImmediately()
+            // Toggle mode already flipped to "recording"; without this the next
+            // press would be read as "stop" and do nothing.
+            hotkey.resetToggleState()
             log("recording start failed: \(error.localizedDescription)")
             signalDictationFailure()
+            showDictationNotice(localizedText("Не удалось включить микрофон", "Couldn't start the microphone",
+                                              language: settings.interfaceLanguage))
             return
         }
         session.begin()
@@ -10421,6 +10569,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let captured = audio.endRecording()
         let audioFinalizedAt = ProcessInfo.processInfo.systemUptime
         let samples = captured.samples
+        let audioLevel = AudioLevelSummary.measure(samples)
         let dur: Double
         switch recordingReleaseAction(capturedSampleCount: samples.count) {
         case .discardTooShort(let duration):
@@ -10469,6 +10618,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let taskStartedAt = ProcessInfo.processInfo.systemUptime
             var dictationFailed = false
             var recognizedText = false
+            var emptyReason: EmptyDictationReason?
             do {
                 let completed = try await transcriptionTask.value
                 guard session.accepts(sessionID), !isTerminating else { return }
@@ -10491,7 +10641,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         log("filler words removed: \(processed.removedFillerWordCount)")
                     }
                     let cleaned = processed.text
-                    log("\(String(format: "%.2f", dur)) s audio → \(String(format: "%.2f", asrTiming.totalSeconds)) s → \(cleaned.count) chars")
+                    log("\(String(format: "%.2f", dur)) s audio (\(audioLevel.logDescription)) → \(String(format: "%.2f", asrTiming.totalSeconds)) s → \(cleaned.count) chars")
 
                     // Optional AI cleanup runs last, after local repair,
                     // corrections, and filler stripping. Any failure keeps
@@ -10589,7 +10739,10 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                             pasteSucceeded: inserted
                         ).logLine)
                     } else {
-                        PendingDictationRecovery.remove(captured.recoveryURL)
+                        let reason = EmptyDictationReason(level: audioLevel)
+                        emptyReason = reason
+                        log("empty result: \(reason == .noAudio ? "microphone delivered silence" : "speech not recognized") (\(audioLevel.logDescription))")
+                        PendingDictationRecovery.retainUnrecognized(captured.recoveryURL)
                     }
                 }
             } catch {
@@ -10606,13 +10759,22 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             if dictationFailed && !isTerminating {
                 signalDictationFailure()
+                showDictationNotice(localizedText("Не удалось распознать речь", "Couldn't transcribe the speech",
+                                                  language: settings.interfaceLanguage))
+            } else if let emptyReason, !isTerminating {
+                signalDictationFailure()
+                showDictationNotice(emptyReason.message(language: settings.interfaceLanguage))
             } else {
                 setMenuBarState(.idle)
             }
             rebuildMenu()
             let didRestartAudio = runDeferredAudioRouteRefreshIfNeeded()
             recoverRuntimeAfterWakeIfNeeded(reason: "transcription finished after wake")
-            if !didRestartAudio {
+            if emptyReason == .noAudio, !didRestartAudio {
+                // A silent stream is usually a stale input: reopen it on the next press.
+                stopAudioEngineImmediately()
+                log("AudioCapture: input closed after a silent recording; it reopens on the next press")
+            } else if !didRestartAudio {
                 scheduleAudioIdleStop(reason: "recording finished")
             }
         }
@@ -11027,7 +11189,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let next = limitedTranscriptHistoryArchive([entry] + history)
         guard next != history else { return }
         history = next
-        settings.recentTranscriptEntries = history
+        persistHistory()
         if rebuildMenuAfterPersisting {
             rebuildMenu()
         }
@@ -11037,7 +11199,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard settings.recentTranscriptLimit == .off, !history.isEmpty else { return }
         let removed = history.count
         history.removeAll()
-        settings.recentTranscriptEntries = []
+        persistHistory()
         log("recent transcript history disabled and cleared (\(removed) entries)")
     }
 
@@ -11095,7 +11257,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let count = history.count
         history.removeAll()
         historyOverlayPage = 0
-        settings.recentTranscriptEntries = []
+        persistHistory()
         log("history cleared (\(count) entries)")
         rebuildMenu()
     }
@@ -11431,7 +11593,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let next = transcriptHistoryArchive(history, removing: historyIndex)
         guard next != history else { return }
         history = next
-        settings.recentTranscriptEntries = history
+        persistHistory()
         clampHistoryOverlayPage()
         log("history entry deleted from overlay (\(visibleHistory.count) visible, \(history.count) archived)")
         rebuildMenu()
@@ -12075,15 +12237,40 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func rebuildMenu() {
         publishAgentState()
-        statusItem.menu = buildMenu()
+        if statusItem.menu !== statusMenu {
+            statusMenu.delegate = self
+            statusMenu.autoenablesItems = false
+            statusItem.menu = statusMenu
+        }
+        if statusMenuIsOpen { fillStatusMenu() }
+    }
+
+    private func fillStatusMenu() {
+        let built = buildMenu()
+        let items = built.items
+        built.removeAllItems()
+        statusMenu.removeAllItems()
+        items.forEach(statusMenu.addItem)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === statusMenu else { return }
+        fillStatusMenu()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu === statusMenu { statusMenuIsOpen = true }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        if menu === statusMenu { statusMenuIsOpen = false }
     }
 
     private func publishAgentState(status explicitStatus: String? = nil,
                                    detail explicitDetail: String? = nil) {
         let statusDetail = agentStateStatusDetail()
         let missing = missingPermissions().map(\.rawValue)
-        AgentRuntimeStateStore.write(
-            AgentRuntimeState(status: explicitStatus ?? statusDetail.status,
+        let state = AgentRuntimeState(status: explicitStatus ?? statusDetail.status,
                               detail: explicitDetail ?? statusDetail.detail,
                               updatedAt: Date().timeIntervalSince1970,
                               pid: getpid(),
@@ -12101,7 +12288,14 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                               modelDownloadBytesPerSecond: speechModelDownloadMetrics?.bytesPerSecond,
                               modelDownloadEstimatedSecondsRemaining: speechModelDownloadMetrics?.estimatedSecondsRemaining,
                               modelDownloadProgressUpdatedAt: speechModelDownloadProgressUpdatedAt)
-        )
+        // Write and announce only real changes; the control panel listens instead of polling.
+        var comparable = state
+        comparable.updatedAt = lastPublishedAgentState?.updatedAt ?? 0
+        guard comparable != lastPublishedAgentState else { return }
+        lastPublishedAgentState = state
+        AgentRuntimeStateStore.write(state)
+        DistributedNotificationCenter.default().postNotificationName(
+            AGENT_STATE_CHANGED_NOTIFICATION, object: nil, userInfo: nil, deliverImmediately: true)
     }
 
     private func agentStateStatusDetail() -> (status: String, detail: String) {
