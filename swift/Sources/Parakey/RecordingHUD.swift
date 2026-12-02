@@ -31,6 +31,19 @@ final class RecordingHUDView: NSView {
     @objc private func cancelClicked() { onCancel?() }
     @objc private func finishClicked() { onFinish?() }
     override var acceptsFirstResponder: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Кнопка остановки в стиле «Слушаю…» рисуется кодом, поэтому клик ловим здесь.
+    override func mouseDown(with event: NSEvent) {
+        if animationStyle == .listening, mode == .recording, revealProgress >= 0.95 {
+            let point = convert(event.locationInWindow, from: nil)
+            if listeningStopRect.insetBy(dx: -8, dy: -8).contains(point) {
+                onFinish?()
+                return
+            }
+        }
+        super.mouseDown(with: event)
+    }
     override func layout() {
         super.layout()
         cancelButton.toolTip = localizedText("Отменить диктовку", "Cancel dictation", language: interfaceLanguage)
@@ -45,7 +58,7 @@ final class RecordingHUDView: NSView {
             button.layer?.cornerRadius = diameter / 2
             let opacity = smootherstep(0.45, 0.95, revealProgress)
             button.alphaValue = opacity
-            button.isHidden = opacity <= 0.001 || mode != .recording
+            button.isHidden = opacity <= 0.001 || mode != .recording || animationStyle != .bars
             button.isEnabled = revealProgress >= 0.95 && mode == .recording
         }
     }
@@ -71,6 +84,13 @@ final class RecordingHUDView: NSView {
     var backgroundStyle: RecordingHUDBackgroundStyle = .system {
         didSet {
             if oldValue != backgroundStyle { needsDisplay = true }
+        }
+    }
+
+    /// Стиль анимации индикатора во время записи.
+    var animationStyle: RecordingHUDAnimationStyle = .bars {
+        didSet {
+            if oldValue != animationStyle { needsDisplay = true }
         }
     }
 
@@ -100,6 +120,9 @@ final class RecordingHUDView: NSView {
         }
     }
     private var modeChangedAt = ProcessInfo.processInfo.systemUptime
+    /// Область кнопки остановки (стиль «Слушаю…»), для обработки клика.
+    fileprivate var listeningStopRect: NSRect = .zero
+    fileprivate var micImageCache: (key: String, image: NSImage)?
 
     var level: Float = 0 {
         didSet {
@@ -117,18 +140,17 @@ final class RecordingHUDView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        drawFloatingWaveformOnly()
+        switch animationStyle {
+        case .bars: drawFloatingWaveformOnly()
+        case .glow: drawGlowWave()
+        case .listening: drawListeningBar()
+        }
     }
 
     private func drawFloatingWaveformOnly() {
         let reveal = max(0, min(1, revealProgress))
-        if reveal <= 0.001 {
-            NSColor(calibratedWhite: 0.5, alpha: 0.8).setFill()
-            let idle = NSRect(x: bounds.midX - 20 * visualScale, y: bounds.midY - 3 * visualScale,
-                              width: 40 * visualScale, height: 6 * visualScale)
-            NSBezierPath(roundedRect: idle, xRadius: idle.height / 2, yRadius: idle.height / 2).fill()
-            return
-        }
+        // Неактивный индикатор не рисуется: плашки на экране нет.
+        if reveal <= 0.001 { return }
 
         let clamped = CGFloat(max(0, min(1, level)))
         let audio = pow(clamped, 0.82)
@@ -154,6 +176,7 @@ final class RecordingHUDView: NSView {
         capsule.fill()
         let accent: NSColor
         switch mode {
+        case .success:      accent = .systemGreen
         case .transcribing: accent = transcribingColor
         case .error:        accent = .systemYellow
         case .recording:    accent = recordingColor
@@ -178,6 +201,11 @@ final class RecordingHUDView: NSView {
 
         if mode == .transcribing {
             drawTranscribingWave(in: capsuleRect, alpha: 1)
+            return
+        }
+
+        if mode == .success {
+            drawSuccessIndicator(in: capsuleRect)
             return
         }
 
@@ -295,6 +323,18 @@ final class RecordingHUDView: NSView {
             fillColor.withAlphaComponent((0.58 + (0.26 * front) + (0.20 * reversePulse) + (0.14 * conversion)) * alpha).setFill()
             path.fill()
         }
+    }
+
+    private func drawSuccessIndicator(in rect: NSRect) {
+        let path = NSBezierPath()
+        path.lineWidth = 2.2 * visualScale
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.move(to: NSPoint(x: rect.midX - 6 * visualScale, y: rect.midY))
+        path.line(to: NSPoint(x: rect.midX - 2 * visualScale, y: rect.midY + 4 * visualScale))
+        path.line(to: NSPoint(x: rect.midX + 7 * visualScale, y: rect.midY - 5 * visualScale))
+        NSColor.systemGreen.setStroke()
+        path.stroke()
     }
 
     /// Static exclamation mark drawn inside the yellow error capsule.
@@ -494,3 +534,268 @@ func exportRecordingHUDAnimationFrames(to directory: URL) throws {
     print("HUD_EXPORT frames=\(frameCount) fps=120 size=\(pixelWidth)x\(pixelHeight) duration=\(String(format: "%.3f", totalDuration))")
 }
 
+
+// MARK: - Стили «Свечение» и «Слушаю…»
+
+extension RecordingHUDView {
+    /// Фаза анимации с учётом системной настройки «Уменьшить движение».
+    private var effectivePhase: CGFloat {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : phase
+    }
+
+    /// Время в режиме распознавания (для плавных бегущих эффектов).
+    private var modeAge: CGFloat {
+        transcribingElapsedOverride
+            ?? CGFloat(max(0, ProcessInfo.processInfo.systemUptime - modeChangedAt))
+    }
+
+    /// Общее появление/исчезновение: прозрачность и лёгкое масштабирование от центра.
+    private func withRevealTransform(_ body: () -> Void) {
+        let reveal = max(0, min(1, revealProgress))
+        guard reveal > 0.001, let context = NSGraphicsContext.current?.cgContext else { return }
+        let alpha = smootherstep(0, 0.9, reveal)
+        let scale = 0.9 + 0.1 * smootherstep(0, 1, reveal)
+        context.saveGState()
+        context.translateBy(x: bounds.midX, y: bounds.midY)
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -bounds.midX, y: -bounds.midY)
+        context.setAlpha(alpha)
+        body()
+        context.restoreGState()
+    }
+
+    // MARK: Свечение
+
+    /// Светящиеся переплетающиеся волны без плашки; амплитуда следует за громкостью голоса.
+    fileprivate func drawGlowWave() {
+        withRevealTransform {
+            let unit = visualScale / 1.5
+            let rect = bounds
+            let isError = mode == .error
+            let isTranscribing = mode == .transcribing
+
+            let pillRect = rect.insetBy(dx: 3 * unit, dy: 4 * unit)
+            let pill = NSBezierPath(roundedRect: pillRect, xRadius: 14 * unit, yRadius: 14 * unit)
+            NSColor(calibratedWhite: 0.07, alpha: 0.96).setFill()
+            pill.fill()
+            NSColor.white.withAlphaComponent(0.12).setStroke()
+            pill.lineWidth = unit
+            pill.stroke()
+            pill.addClip()
+
+            let time = effectivePhase * 0.16
+            let audio = pow(CGFloat(max(0, min(1, level))), 0.7)
+            let drive: CGFloat
+            if isTranscribing {
+                drive = 0.30 + 0.10 * sin(modeAge * 4.2)
+            } else if isError {
+                drive = 0
+            } else {
+                drive = 0.14 + 0.86 * min(1, audio * 1.25)
+            }
+
+            let width = rect.width * 0.88
+            let startX = rect.midX - width / 2
+            let amplitude = rect.height * 0.38 * drive
+            let steps = 72
+            let ribbons: [(freq: CGFloat, speed: CGFloat, gain: CGFloat)] = [
+                (1.55, 1.0, 1.0), (2.25, -1.35, 0.72), (3.05, 0.8, 0.46),
+            ]
+            // Слои обводки: от широкого красного ореола до тонкого белого ядра.
+            let layers: [(width: CGFloat, color: NSColor)] = mode == .success
+                ? [(18, NSColor.systemGreen.withAlphaComponent(0.12)), (6, NSColor.systemGreen.withAlphaComponent(0.55)), (2, NSColor.systemGreen.withAlphaComponent(1))]
+                : isError
+                ? [(8, NSColor.systemYellow.withAlphaComponent(0.10)), (3, NSColor.systemYellow.withAlphaComponent(0.9))]
+                : [(22, NSColor(calibratedRed: 0.90, green: 0.12, blue: 0.06, alpha: 0.05)),
+                   (10, NSColor(calibratedRed: 0.95, green: 0.18, blue: 0.08, alpha: 0.08)),
+                   (5, NSColor(calibratedRed: 1.00, green: 0.42, blue: 0.14, alpha: 0.20)),
+                   (2.2, NSColor(calibratedRed: 1.00, green: 0.70, blue: 0.40, alpha: 0.55)),
+                   (0.9, NSColor(calibratedRed: 1.00, green: 0.97, blue: 0.90, alpha: 0.96))]
+
+            NSGraphicsContext.current?.compositingOperation = .plusLighter
+            for (index, ribbon) in ribbons.enumerated() {
+                let path = NSBezierPath()
+                path.lineCapStyle = .round
+                path.lineJoinStyle = .round
+                for step in 0...steps {
+                    let t = CGFloat(step) / CGFloat(steps)
+                    let envelope = pow(sin(t * .pi), 1.3)
+                    let wave = sin(t * 2 * .pi * ribbon.freq + time * ribbon.speed * 2 * .pi)
+                        + 0.35 * sin(t * 2 * .pi * ribbon.freq * 2.1 - time * ribbon.speed * 3.1 + CGFloat(index))
+                    let point = NSPoint(x: startX + width * t,
+                                        y: rect.midY + wave * amplitude * ribbon.gain * envelope * 0.74)
+                    if step == 0 { path.move(to: point) } else { path.line(to: point) }
+                }
+                for layer in layers {
+                    path.lineWidth = layer.width * unit * (index == 0 ? 1 : 0.85)
+                    layer.color.setStroke()
+                    path.stroke()
+                }
+            }
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+        }
+    }
+
+    // MARK: Строка «Слушаю…»
+
+    private func tintedMic(pointSize: CGFloat, color: NSColor) -> NSImage? {
+        let key = "\(pointSize)"
+        if let cached = micImageCache, cached.key == key { return cached.image }
+        guard let symbol = NSImage(systemSymbolName: "mic", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: pointSize, weight: .regular)) else { return nil }
+        let tinted = NSImage(size: symbol.size, flipped: false) { rect in
+            symbol.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        micImageCache = (key, tinted)
+        return tinted
+    }
+
+    /// Капсула «Слушаю…»: подпись, микрофон, эквалайзер из точек 3×9 и кнопка остановки.
+    fileprivate func drawListeningBar() {
+        withRevealTransform {
+            let unit = visualScale / 1.5
+            let rect = bounds.insetBy(dx: 2 * unit, dy: 2 * unit)
+            let isError = mode == .error
+            let accent = mode == .success ? NSColor.systemGreen : isError
+                ? NSColor.systemYellow
+                : NSColor(calibratedRed: 1.0, green: 0.76, blue: 0.48, alpha: 1)
+
+            let pill = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
+            NSColor(calibratedRed: 0.36, green: 0.26, blue: 0.21, alpha: 0.96).setFill()
+            pill.fill()
+            NSColor(calibratedWhite: 1, alpha: 0.08).setStroke()
+            pill.lineWidth = 1 * unit
+            pill.stroke()
+
+            // Подпись слева.
+            let title: String
+            switch mode {
+            case .recording: title = localizedText("Слушаю…", "Listening…", language: interfaceLanguage)
+            case .transcribing: title = localizedText("Расшифровываю…", "Transcribing…", language: interfaceLanguage)
+            case .error: title = localizedText("Ошибка", "Error", language: interfaceLanguage)
+            case .success: title = localizedText("Готово", "Done", language: interfaceLanguage)
+            }
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 14 * unit, weight: .regular),
+                .foregroundColor: NSColor.white,
+            ]
+            let titleSize = (title as NSString).size(withAttributes: attributes)
+            (title as NSString).draw(at: NSPoint(x: rect.minX + 20 * unit, y: rect.midY - titleSize.height / 2),
+                                     withAttributes: attributes)
+
+            // Кнопка остановки справа.
+            let side = 13 * unit
+            let stopRect = NSRect(x: rect.maxX - 18 * unit - side, y: rect.midY - side / 2, width: side, height: side)
+            if mode == .recording {
+                accent.setFill()
+                NSBezierPath(roundedRect: stopRect, xRadius: 3 * unit, yRadius: 3 * unit).fill()
+            }
+            listeningStopRect = mode == .recording ? stopRect : .zero
+
+            // Эквалайзер из точек.
+            let columns = 9, rows = 3
+            let diameter = 3.6 * unit, gap = 3.2 * unit
+            let matrixWidth = CGFloat(columns) * diameter + CGFloat(columns - 1) * gap
+            let matrixRight = stopRect.minX - 16 * unit
+            let matrixLeft = matrixRight - matrixWidth
+            let audio = pow(CGFloat(max(0, min(1, level))), 0.75)
+            let motion = effectivePhase * 0.45
+            let age = modeAge
+            for column in 0..<columns {
+                let c = CGFloat(column)
+                let activity: CGFloat
+                switch mode {
+                case .recording:
+                    let travelling = (sin(motion - c * 0.8) + 1) / 2
+                    let shimmer = (sin(motion * 0.7 + c * 1.9) + 1) / 2
+                    activity = min(1, 0.18 + 0.82 * audio * (0.35 + 0.65 * travelling) + 0.14 * shimmer)
+                case .transcribing:
+                    activity = (sin(age * 7 - c * 0.7) + 1) / 2
+                case .error:
+                    activity = 0
+                case .success:
+                    activity = 0.8
+                }
+                let lit = 1 + Int((activity * CGFloat(rows - 1)).rounded())
+                for row in 0..<rows {
+                    // Строки считаются снизу вверх; вид перевёрнут по оси Y.
+                    let x = matrixLeft + c * (diameter + gap)
+                    let y = rect.midY + (CGFloat(rows) / 2 - 1 - CGFloat(row)) * (diameter + gap) - diameter / 2 + (diameter + gap) * 0
+                    let isLit = row < lit
+                    accent.withAlphaComponent(isLit ? 0.96 : 0.22).setFill()
+                    NSBezierPath(ovalIn: NSRect(x: x, y: y, width: diameter, height: diameter)).fill()
+                }
+            }
+
+            // Микрофон слева от эквалайзера.
+            if let mic = tintedMic(pointSize: 15 * unit, color: accent) {
+                let size = mic.size
+                mic.draw(in: NSRect(x: matrixLeft - 14 * unit - size.width, y: rect.midY - size.height / 2,
+                                    width: size.width, height: size.height))
+            }
+        }
+    }
+}
+
+// MARK: - Кадр индикатора для проверки внешнего вида
+
+let RECORDING_HUD_STILL_ARGUMENT = "--render-hud-still"
+
+/// Рисует один кадр индикатора в PNG на условном фоне рабочего стола (без запуска окна приложения).
+/// Аргументы: <стиль> <режим: recording|transcribing|error> <уровень 0…1> <фаза> <фон: dark|light> <файл.png>
+@MainActor
+func renderRecordingHUDStill(arguments: [String]) throws {
+    guard arguments.count == 6,
+          let style = RecordingHUDAnimationStyle(rawValue: arguments[0]),
+          let level = Float(arguments[2]), let phase = Double(arguments[3]) else {
+        throw NSError(domain: "SuperDictateHUDStill", code: 1,
+                      userInfo: [NSLocalizedDescriptionKey: "usage: --render-hud-still <bars|glow|listening> <recording|transcribing|success|error> <level> <phase> <dark|light> <out.png>"])
+    }
+    let mode: RecordingHUDMode = arguments[1] == "transcribing" ? .transcribing : arguments[1] == "success" ? .success : arguments[1] == "error" ? .error : .recording
+    let size = RecordingHUDSize.standard.expandedSize(for: style)
+    let margin: CGFloat = 24
+    let canvas = NSSize(width: size.width + margin * 2, height: size.height + margin * 2)
+    let pixelScale: CGFloat = 3
+
+    let view = RecordingHUDView(frame: NSRect(origin: NSPoint(x: margin, y: margin), size: size))
+    view.visualScale = RecordingHUDSize.standard.visualScale
+    view.animationStyle = style
+    view.recordingColor = .white
+    view.transcribingColor = .white
+    view.backgroundStyle = .dark
+    view.mode = mode
+    view.level = level
+    view.phase = CGFloat(phase)
+    view.revealProgress = 1
+    view.transcribingElapsedOverride = mode == .transcribing ? CGFloat(phase / 10) : nil
+
+    guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                        pixelsWide: Int(canvas.width * pixelScale),
+                                        pixelsHigh: Int(canvas.height * pixelScale),
+                                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                        isPlanar: false, colorSpaceName: .deviceRGB,
+                                        bytesPerRow: 0, bitsPerPixel: 0),
+          let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+        throw NSError(domain: "SuperDictateHUDStill", code: 2,
+                      userInfo: [NSLocalizedDescriptionKey: "Could not create a bitmap."])
+    }
+    bitmap.size = canvas
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = context
+    context.cgContext.scaleBy(x: pixelScale, y: pixelScale)
+    (arguments[4] == "light" ? NSColor(calibratedWhite: 0.93, alpha: 1) : NSColor(calibratedWhite: 0.22, alpha: 1)).setFill()
+    NSRect(origin: .zero, size: canvas).fill()
+    context.cgContext.translateBy(x: margin, y: margin)
+    view.displayIgnoringOpacity(NSRect(origin: .zero, size: size), in: context)
+    context.flushGraphics()
+    NSGraphicsContext.restoreGraphicsState()
+
+    guard let png = bitmap.representation(using: .png, properties: [:]) else {
+        throw NSError(domain: "SuperDictateHUDStill", code: 3,
+                      userInfo: [NSLocalizedDescriptionKey: "Could not encode PNG."])
+    }
+    try png.write(to: URL(fileURLWithPath: arguments[5]), options: .atomic)
+}

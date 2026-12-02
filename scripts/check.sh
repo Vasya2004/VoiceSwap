@@ -27,8 +27,8 @@ grep -q 'validate_output_app_path "$OUTPUT_APP"' scripts/build-app.sh
 grep -q 'EXPECTED_CONTENT_SHA256=' scripts/package-model.sh
 
 settings_save_handler="$(sed -n '/@objc private func saveSettingsClicked/,/private func captureAISettingsFields/p' swift/Sources/Parakey/ControlPanel.swift)"
-grep -Fq 'settingsWindow?.performClose(sender)' <<<"$settings_save_handler" || {
-    printf 'Settings save handler must close the settings window after a successful save.\n' >&2
+grep -Fq 'refreshSettingsWindow()' <<<"$settings_save_handler" || {
+    printf 'Settings save handler must refresh the unified window after saving.\n' >&2
     exit 1
 }
 

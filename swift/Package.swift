@@ -23,6 +23,9 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/FluidInference/FluidAudio.git",
                  revision: "313feb4bd692780a9a5b5fa9048fdb119486dde8"),
+        // Whisper large-v3-turbo (CoreML) как вторая локальная модель распознавания.
+        .package(url: "https://github.com/argmaxinc/WhisperKit.git",
+                 revision: "1bbc57cb7fe6410248a685b1c5a3c6d56adc2ed4"),
     ],
     targets: [
         .target(name: "VoiceSwapCore"),
@@ -34,6 +37,7 @@ let package = Package(
             dependencies: [
                 "VoiceSwapCore",
                 .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "WhisperKit", package: "WhisperKit"),
             ]
             // No `resources:` here on purpose. SwiftPM bundles them as
             // a `<Package>_<Target>.bundle` directory next to the

@@ -135,6 +135,7 @@ enum MenuBarState {
 enum RecordingHUDMode {
     case recording
     case transcribing
+    case success
     /// Brief flash shown when a dictation fails (transcription error,
     /// paste failure). Renders a static yellow capsule so the user
     /// gets visual feedback even when the menu-bar icon is hidden.
@@ -465,11 +466,16 @@ enum SpeechModelProfile: String, CaseIterable {
     // Deprecated production option. Kept only so old saved preferences
     // can be read and migrated back to the supported v3 model.
     case englishUnified = "english_unified"
+    /// Whisper large-v3 turbo (CoreML через WhisperKit) — вторая локальная модель.
+    case whisperLargeV3Turbo = "whisper_large_v3_turbo"
 
     static let productionDefault: SpeechModelProfile = .multilingualV3
 
+    /// Модели, которые пользователь может выбрать в настройках.
+    static let selectable: [SpeechModelProfile] = [.multilingualV3, .whisperLargeV3Turbo]
+
     var isProductionSupported: Bool {
-        self == .multilingualV3
+        self != .englishUnified
     }
 
     var productionProfile: SpeechModelProfile {
@@ -482,6 +488,8 @@ enum SpeechModelProfile: String, CaseIterable {
             return "Multilingual (Parakeet TDT v3)"
         case .englishUnified:
             return "English optimized (Parakeet Unified, deprecated)"
+        case .whisperLargeV3Turbo:
+            return "Multilingual (Whisper large-v3 turbo)"
         }
     }
 
@@ -491,6 +499,8 @@ enum SpeechModelProfile: String, CaseIterable {
             return "Parakeet TDT v3"
         case .englishUnified:
             return "Parakeet Unified"
+        case .whisperLargeV3Turbo:
+            return "Whisper large-v3 turbo"
         }
     }
 
@@ -500,6 +510,8 @@ enum SpeechModelProfile: String, CaseIterable {
             return "FluidAudio · Parakeet TDT v3 multilingual (CoreML / ANE)"
         case .englishUnified:
             return "FluidAudio · Parakeet Unified English (deprecated)"
+        case .whisperLargeV3Turbo:
+            return "WhisperKit · Whisper large-v3 turbo (CoreML / ANE)"
         }
     }
 
@@ -509,15 +521,20 @@ enum SpeechModelProfile: String, CaseIterable {
 
     var cacheResetDetail: String {
         switch self {
-        case .multilingualV3:
+        case .multilingualV3, .englishUnified:
             return "Parakey will delete the local Parakeet TDT v3 model cache, unload the current speech model, and download a fresh verified copy before dictation is available again."
-        case .englishUnified:
-            return "Parakey will delete the local Parakeet TDT v3 model cache, unload the current speech model, and download a fresh verified copy before dictation is available again."
+        case .whisperLargeV3Turbo:
+            return "Parakey will delete the local Whisper large-v3 turbo model cache, unload the current speech model, and download a fresh verified copy before dictation is available again."
         }
     }
 
     var estimatedDownloadBytes: Int64 {
-        700 * 1024 * 1024
+        switch self {
+        case .multilingualV3, .englishUnified:
+            return 700 * 1024 * 1024
+        case .whisperLargeV3Turbo:
+            return 1_800 * 1024 * 1024
+        }
     }
 
     /// Byte total of the files in the pinned production model revision.
@@ -526,11 +543,18 @@ enum SpeechModelProfile: String, CaseIterable {
         switch self {
         case .multilingualV3, .englishUnified:
             return 483_256_769
+        case .whisperLargeV3Turbo:
+            return WhisperModelPin.totalBytes
         }
     }
 
     var downloadSizeText: String {
-        "about 500-700 MB"
+        switch self {
+        case .multilingualV3, .englishUnified:
+            return "about 500-700 MB"
+        case .whisperLargeV3Turbo:
+            return "about 1.7 GB"
+        }
     }
 }
 
@@ -625,9 +649,33 @@ enum RecordingHUDSize: String, CaseIterable {
         }
     }
 
+    func expandedSize(for style: RecordingHUDAnimationStyle) -> NSSize {
+        NSSize(width: style.baseSize.width * visualScale,
+               height: style.baseSize.height * visualScale)
+    }
+
     var expandedSize: NSSize {
         NSSize(width: RECORDING_HUD_BASE_SIZE.width * visualScale,
                height: RECORDING_HUD_BASE_SIZE.height * visualScale)
+    }
+}
+
+/// Стиль индикатора записи. Неактивный индикатор не показывается ни в одном стиле.
+enum RecordingHUDAnimationStyle: String, CaseIterable {
+    /// Капсула с колеблющимися столбиками (исходный вид).
+    case bars
+    /// Светящиеся переплетающиеся волны без плашки.
+    case glow
+    /// Строка «Слушаю…» с микрофоном, точечным эквалайзером и кнопкой остановки.
+    case listening
+
+    /// Базовый размер при масштабе 1.0 (умножается на `visualScale`).
+    var baseSize: NSSize {
+        switch self {
+        case .bars: return RECORDING_HUD_BASE_SIZE
+        case .glow: return NSSize(width: 200, height: 60)
+        case .listening: return NSSize(width: 196, height: 34)
+        }
     }
 }
 
@@ -1705,8 +1753,13 @@ func speechModelCacheBaseDirectory() -> URL {
     MLModelConfigurationUtils.defaultModelsDirectory()
 }
 
-func speechModelCacheDirectory(for _: SpeechModelProfile) -> URL {
-    AsrModels.defaultCacheDirectory(for: .v3)
+func speechModelCacheDirectory(for profile: SpeechModelProfile) -> URL {
+    switch profile {
+    case .whisperLargeV3Turbo:
+        return WhisperModelPin.directory()
+    case .multilingualV3, .englishUnified:
+        return AsrModels.defaultCacheDirectory(for: .v3)
+    }
 }
 
 func speechModelDownloadRequiredBytes(for profile: SpeechModelProfile,
@@ -1919,7 +1972,7 @@ func recordingHUDPhaseSpeed(mode: RecordingHUDMode, level: Float) -> CGFloat {
             + (voiceLevel * RECORDING_HUD_RECORDING_LEVEL_PHASE_SPEED)
     case .transcribing:
         return RECORDING_HUD_TRANSCRIBING_PHASE_SPEED
-    case .error:
+    case .error, .success:
         return 0
     }
 }
@@ -2677,6 +2730,7 @@ final class Settings: @unchecked Sendable {
     private static let keyRecordingHUDTranscribingColor = "recording_hud_transcribing_color"
     private static let keyRecordingHUDBackgroundStyle = "recording_hud_background_style"
     private static let keyRecordingHUDSize = "recording_hud_size"
+    private static let keyRecordingHUDAnimationStyle = "recording_hud_animation_style"
     private static let legacyKeyShowRecordingIndicator = "show_recording_indicator"
     private static let keyMuteWhileRecording = "mute_while_recording"
     private static let keyPlayFeedbackSounds = "play_feedback_sounds"
@@ -3063,6 +3117,20 @@ final class Settings: @unchecked Sendable {
         }
         set {
             defaults.set(newValue.rawValue, forKey: Self.keyRecordingHUDSize)
+            defaults.synchronize()
+        }
+    }
+
+    var recordingHUDAnimationStyle: RecordingHUDAnimationStyle {
+        get {
+            guard let raw = defaults.string(forKey: Self.keyRecordingHUDAnimationStyle),
+                  let style = RecordingHUDAnimationStyle(rawValue: raw) else {
+                return .bars
+            }
+            return style
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: Self.keyRecordingHUDAnimationStyle)
             defaults.synchronize()
         }
     }
@@ -5640,6 +5708,7 @@ final class AudioConverterInputProvider: @unchecked Sendable {
 
 enum LoadedSpeechEngine {
     case parakeetV3(AsrManager)
+    case whisper(WhisperSpeechEngine)
 }
 
 struct TranscriptionWorkerResult: Sendable {
@@ -5694,7 +5763,15 @@ actor TranscriptionWorker {
             log("ASR: downloading + verifying + loading \(profile.shortName) CoreML weights…")
         }
         let t0 = Date()
-        engine = .parakeetV3(try await loadParakeetV3(progressHandler: progressHandler))
+        switch profile {
+        case .whisperLargeV3Turbo:
+            if !speechModelCacheExists(for: profile) {
+                try assertSufficientDiskSpaceForSpeechModelDownload(profile: profile)
+            }
+            engine = .whisper(try await WhisperSpeechEngine.load(progressHandler: progressHandler))
+        case .multilingualV3, .englishUnified:
+            engine = .parakeetV3(try await loadParakeetV3(progressHandler: progressHandler))
+        }
         loadedProfile = profile
         ready = true
         log("ASR: \(profile.shortName) ready in \(String(format: "%.2f", Date().timeIntervalSince(t0))) s")
@@ -5735,6 +5812,17 @@ actor TranscriptionWorker {
         inFlight = true
         defer { inFlight = false }
         switch engine {
+        case .whisper(let whisper):
+            let callStartedAt = ProcessInfo.processInfo.systemUptime
+            let text = try await whisper.transcribe(samples: samples, language: language)
+            let callCompletedAt = ProcessInfo.processInfo.systemUptime
+            return TranscriptionWorkerResult(
+                text: text,
+                workerQueueSeconds: workerEnteredAt - requestedAt,
+                decoderPreparationSeconds: 0,
+                fluidCallSeconds: callCompletedAt - callStartedAt,
+                fluidProcessingSeconds: callCompletedAt - callStartedAt
+            )
         case .parakeetV3(let asr):
             let decoderPreparationStartedAt = ProcessInfo.processInfo.systemUptime
             var state = try TdtDecoderState()
@@ -5751,7 +5839,7 @@ actor TranscriptionWorker {
         }
     }
 
-    fileprivate func transcribe(fileURL: URL,
+    func transcribe(fileURL: URL,
                                 language: Language? = nil,
                                 requestedAt: TimeInterval,
                                 progressHandler: @escaping @Sendable (Double) -> Void) async throws -> TranscriptionWorkerResult {
@@ -5766,6 +5854,18 @@ actor TranscriptionWorker {
         defer { inFlight = false }
 
         switch engine {
+        case .whisper(let whisper):
+            let callStartedAt = ProcessInfo.processInfo.systemUptime
+            let text = try await whisper.transcribe(fileURL: fileURL, language: language)
+            let callCompletedAt = ProcessInfo.processInfo.systemUptime
+            progressHandler(1)
+            return TranscriptionWorkerResult(
+                text: text,
+                workerQueueSeconds: workerEnteredAt - requestedAt,
+                decoderPreparationSeconds: 0,
+                fluidCallSeconds: callCompletedAt - callStartedAt,
+                fluidProcessingSeconds: callCompletedAt - callStartedAt
+            )
         case .parakeetV3(let asr):
             let audioFile = try AVAudioFile(forReading: fileURL)
             let duration = audioFile.processingFormat.sampleRate > 0
@@ -8226,6 +8326,8 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var isTerminating = false
     private var isResettingSpeechModelCache = false
     private var isSwitchingSpeechModel = false
+    /// Модель, которая сейчас загружена и готова; нужна, чтобы заметить смену выбора в настройках.
+    private var activeSpeechModelProfile: SpeechModelProfile?
     private var fallbackSpeechModelProfileAfterStartupFailure: SpeechModelProfile?
     private var startupTask: Task<Void, Never>?
     private var updateCheckLoopTask: Task<Void, Never>?
@@ -8666,7 +8768,37 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             log("settings selected a different microphone; restarting audio input only")
             restartAudioInput(reason: "settings input device change")
         }
+        if let loaded = activeSpeechModelProfile,
+           loaded != settings.speechModelProfile,
+           startupTask == nil,
+           !isSwitchingSpeechModel,
+           !isResettingSpeechModelCache {
+            switchSpeechModel(from: loaded, to: settings.speechModelProfile)
+            return
+        }
         log("settings reloaded without restarting the speech model")
+    }
+
+    /// Переключает модель распознавания. Если новая модель не загрузится,
+    /// сработает существующий откат на предыдущую (`fallbackSpeechModelProfileAfterStartupFailure`).
+    private func switchSpeechModel(from previous: SpeechModelProfile, to next: SpeechModelProfile) {
+        log("ASR: switching speech model \(previous.shortName) → \(next.shortName)")
+        fallbackSpeechModelProfileAfterStartupFailure = previous
+        isSwitchingSpeechModel = true
+        isCoreRuntimeReady = false
+        isSpeechModelReady = false
+        isReady = false
+        startupFailure = nil
+        startupStatusTitle = "Switching to \(next.shortName)…"
+        clearSpeechModelStartupProgress()
+        setMenuBarState(.loading)
+        rebuildMenu()
+        Task { @MainActor [weak self] in
+            guard let self, !self.isTerminating else { return }
+            await self.asr.unload()
+            self.isSwitchingSpeechModel = false
+            self.startStartup(reason: "speech model switch")
+        }
     }
 
     @objc private func externalHotkeyCaptureDidBegin(_ notification: Notification) {
@@ -8845,6 +8977,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard !Task.isCancelled, !isTerminating else { return }
 
                 fallbackSpeechModelProfileAfterStartupFailure = nil
+                activeSpeechModelProfile = speechModelProfile
                 isSpeechModelReady = true
 
                 if !PendingDictationRecovery.pendingURLs().isEmpty {
@@ -9527,7 +9660,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private var recordingHUDExpandedSize: NSSize {
-        settings.recordingHUDSize.expandedSize
+        settings.recordingHUDSize.expandedSize(for: settings.recordingHUDAnimationStyle)
     }
 
     private func showRecordingHUD(mode: RecordingHUDMode,
@@ -9598,6 +9731,8 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let finish: () -> Void = { [weak self] in
             self?.recordingHUDView?.revealProgress = 0
             self?.recordingHUDView?.level = 0
+            // В неактивном состоянии индикатора на экране нет совсем.
+            self?.recordingHUDPanel?.orderOut(nil)
             self?.stopRecordingHUDMotion()
         }
         if wasVisible, (recordingHUDView?.revealProgress ?? 0) > 0 {
@@ -9685,6 +9820,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func configureRecordingHUDView(_ view: RecordingHUDView) {
         view.visualScale = settings.recordingHUDSize.visualScale
+        view.animationStyle = settings.recordingHUDAnimationStyle
         view.recordingColor = .white
         view.transcribingColor = .white
         view.backgroundStyle = .dark
@@ -10031,6 +10167,19 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hideRecordingHUD()
     }
 
+    private func showSuccessHUD() {
+        recordingHUDTranscribingStartedAt = nil
+        guard settings.showRecordingWaveform else { return }
+        showRecordingHUD(mode: .success, level: 0)
+        let token = recordingHUDAnimationToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, !self.isRecording, !self.isBusy, !self.isTerminating,
+                  self.recordingHUDAnimationToken == token,
+                  self.recordingHUDView?.mode == .success else { return }
+            self.hideRecordingHUD()
+        }
+    }
+
     // Visible + audible cue that a press produced no pasted text — the
     // transcription threw, or the paste itself failed. Without it the menu
     // bar just slips back to idle and the user can't tell their speech was
@@ -10211,6 +10360,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Task { @MainActor in
             let taskStartedAt = ProcessInfo.processInfo.systemUptime
             var dictationFailed = false
+            var recognizedText = false
             do {
                 let completed = try await transcriptionTask.value
                 guard session.accepts(sessionID), !isTerminating else { return }
@@ -10259,6 +10409,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     )
 
                     if !cleaned.isEmpty {
+                        recognizedText = true
                         let historyStartedAt = ProcessInfo.processInfo.systemUptime
                         addToHistory(
                             finalText,
@@ -10340,7 +10491,11 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard session.accepts(sessionID), !isTerminating else { return }
             isBusy = false
             session.finish(failed: dictationFailed)
-            finishBusyHUD()
+            if recognizedText && !dictationFailed {
+                showSuccessHUD()
+            } else {
+                finishBusyHUD()
+            }
             if dictationFailed && !isTerminating {
                 signalDictationFailure()
             } else {
@@ -14818,6 +14973,29 @@ if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "--test-downloa
     }
     RunLoop.main.run()
 }
+// Консольная диагностика модели: --transcribe-diagnostic <parakeet|whisper> <аудиофайл> [код языка].
+// Не запускает приложение и не трогает микрофон, буфер обмена и настройки.
+if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--transcribe-diagnostic" {
+    let profile: SpeechModelProfile = CommandLine.arguments[2] == "whisper" ? .whisperLargeV3Turbo : .multilingualV3
+    let fileURL = URL(fileURLWithPath: CommandLine.arguments[3])
+    let language = CommandLine.arguments.count > 4 ? Language(rawValue: CommandLine.arguments[4]) : nil
+    Task {
+        do {
+            let worker = TranscriptionWorker()
+            let loadStart = Date()
+            try await worker.load(profile: profile) { progress in
+                print(String(format: "load %.0f%%", progress.fractionCompleted * 100))
+            }
+            print(String(format: "LOAD %.1f s", Date().timeIntervalSince(loadStart)))
+            let started = ProcessInfo.processInfo.systemUptime
+            let result = try await worker.transcribe(fileURL: fileURL, language: language, requestedAt: started) { _ in }
+            print(String(format: "TRANSCRIBE %.1f s", ProcessInfo.processInfo.systemUptime - started))
+            print("TEXT: \(result.text)")
+            exit(0)
+        } catch { print("FAIL: \(error)"); exit(1) }
+    }
+    RunLoop.main.run()
+}
 if let status = ParakeySelfTest.run(arguments: Array(CommandLine.arguments.dropFirst())) {
     exit(status)
 }
@@ -14852,6 +15030,12 @@ struct ControlPanelSettingsDraft: Equatable {
     var transcribingColor: RecordingHUDAccentColor
     var backgroundStyle: RecordingHUDBackgroundStyle
     var hudSize: RecordingHUDSize
+    var hudAnimationStyle: RecordingHUDAnimationStyle
+    var playFeedbackSounds: Bool
+    var muteWhileRecording: Bool
+    var removeFillerWords: Bool
+    var showRecordingWaveform: Bool
+    var speechModelProfile: SpeechModelProfile
 
     init(settings: Settings) {
         dictationHotkey = settings.configuredHotkey
@@ -14871,6 +15055,12 @@ struct ControlPanelSettingsDraft: Equatable {
         transcribingColor = settings.recordingHUDTranscribingColor
         backgroundStyle = settings.recordingHUDBackgroundStyle
         hudSize = settings.recordingHUDSize
+        hudAnimationStyle = settings.recordingHUDAnimationStyle
+        playFeedbackSounds = settings.playFeedbackSounds
+        muteWhileRecording = settings.muteWhileRecording
+        removeFillerWords = settings.removeFillerWords
+        showRecordingWaveform = settings.showRecordingWaveform
+        speechModelProfile = settings.speechModelProfile
     }
 }
 
@@ -14922,6 +15112,14 @@ if let diagnosticResult = runAudioCaptureDiagnostic(arguments: launchArguments) 
         exit(EXIT_SUCCESS)
     } catch {
         fputs("HUD export failed: \(error.localizedDescription)\n", stderr)
+        exit(EXIT_FAILURE)
+    }
+} else if launchArguments.first == RECORDING_HUD_STILL_ARGUMENT {
+    do {
+        try renderRecordingHUDStill(arguments: Array(launchArguments.dropFirst()))
+        exit(EXIT_SUCCESS)
+    } catch {
+        fputs("HUD still failed: \(error.localizedDescription)\n", stderr)
         exit(EXIT_FAILURE)
     }
 } else if let launch = UpdateProgressLaunch(arguments: launchArguments) {

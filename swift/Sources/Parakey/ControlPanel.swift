@@ -3,10 +3,25 @@ import Foundation
 import AVFoundation
 import ApplicationServices
 
+private final class ControlPanelBackgroundView: NSView {
+    override var isOpaque: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        dirtyRect.fill()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
 @MainActor
 final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var settingsWindow: NSWindow?
+    private var selectedSection = 0
     private var refreshTimer: Timer?
     private var serviceOperation: ControlPanelServiceOperation?
     private var serviceOperationStartedAt: TimeInterval = 0
@@ -59,7 +74,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
 
     func windowWillClose(_ notification: Notification) {
         guard let closingWindow = notification.object as? NSWindow else { return }
-        if closingWindow === settingsWindow {
+        if closingWindow === settingsWindow && closingWindow !== window {
             hotkeyRecorder?.cancel()
             hotkeyRecorder = nil
             settingsWindow = nil
@@ -143,6 +158,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         let fingerprint = renderFingerprint()
         guard force || fingerprint != lastRenderFingerprint else { return }
         lastRenderFingerprint = fingerprint
+        if selectedSection != 0 { captureAISettingsFields() }
         resizeCompactPanel(window)
         window.title = t("VoiceSwap — панель управления", "VoiceSwap — Control Panel")
         window.contentView = makeContentView()
@@ -247,27 +263,41 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
     }
 
     private func makeContentView() -> NSView {
-        let background = NSView()
-        let sidebar = NSVisualEffectView()
-        sidebar.material = .sidebar
-        sidebar.blendingMode = .behindWindow
-        sidebar.state = .active
+        let background = ControlPanelBackgroundView()
+        let sidebar = NSView()
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         background.addSubview(sidebar)
 
         let navigation = NSStackView()
         navigation.orientation = .vertical
         navigation.alignment = .leading
-        navigation.spacing = 24
+        navigation.spacing = 9
         navigation.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(navigation)
         navigation.addArrangedSubview(panelSymbol("waveform", color: .systemPurple,
             description: "VoiceSwap", pointSize: 28))
         navigation.addArrangedSubview(panelLabel("VoiceSwap", size: 23, weight: .semibold))
-        navigation.addArrangedSubview(panelLabel(t("Главная", "Home"), size: 14, weight: .semibold,
-                                                 color: .systemPurple))
-        navigation.addArrangedSubview(panelButton(t("Настройки", "Settings"),
-            action: #selector(openSettingsClicked(_:))))
+        let sections = [("Обзор", "Overview"), ("Диктовка", "Dictation"),
+                        ("Текст", "Text"), ("Звук", "Audio"),
+                        ("Индикатор", "Indicator"), ("Модель и файлы", "Model & Files"),
+                        ("Разрешения", "Permissions")]
+        for (index, section) in sections.enumerated() {
+            let button = panelButton(t(section.0, section.1), action: #selector(selectSection(_:)))
+            button.tag = index
+            button.isBordered = false
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 7
+            button.layer?.backgroundColor = (index == selectedSection
+                ? NSColor.systemPurple.withAlphaComponent(0.18) : NSColor.clear).cgColor
+            button.attributedTitle = NSAttributedString(string: t(section.0, section.1), attributes: [
+                .foregroundColor: index == selectedSection ? NSColor.systemPurple : NSColor.labelColor,
+                .font: NSFont.systemFont(ofSize: 13, weight: index == selectedSection ? .semibold : .regular)
+            ])
+            button.alignment = .left
+            navigation.addArrangedSubview(button)
+            button.widthAnchor.constraint(equalToConstant: 152).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        }
         let local = panelLabel(t("Ваш голос.\nВаши слова.", "Your voice.\nYour words."),
                                size: 16, weight: .medium, color: .secondaryLabelColor)
         local.translatesAutoresizingMaskIntoConstraints = false
@@ -279,17 +309,23 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         root.spacing = 20
         root.translatesAutoresizingMaskIntoConstraints = false
         background.addSubview(root)
-        root.addArrangedSubview(compactHeaderView())
-        root.addArrangedSubview(panelLabel(t("Просто начните говорить.", "Just start speaking."),
-                                           size: 30, weight: .semibold))
-        root.addArrangedSubview(panelLabel(
-            t("Превращайте мысли в текст — в любом приложении на вашем Mac.",
-              "Turn your thoughts into text — in any app on your Mac."),
-            size: 14, color: .secondaryLabelColor))
-        root.addArrangedSubview(compactServiceCard())
-        root.addArrangedSubview(compactPermissionsCard())
-        root.addArrangedSubview(compactUpdateCard())
-        root.addArrangedSubview(compactPrivacyFooter())
+        if selectedSection == 0 {
+            root.addArrangedSubview(compactHeaderView())
+            root.addArrangedSubview(panelLabel(t("Просто начните говорить.", "Just start speaking."),
+                                               size: 30, weight: .semibold))
+            root.addArrangedSubview(panelLabel(
+                t("Превращайте мысли в текст — в любом приложении на вашем Mac.",
+                  "Turn your thoughts into text — in any app on your Mac."),
+                size: 14, color: .secondaryLabelColor))
+            root.addArrangedSubview(compactServiceCard())
+            root.addArrangedSubview(compactPermissionsCard())
+            root.addArrangedSubview(compactUpdateCard())
+            root.addArrangedSubview(compactPrivacyFooter())
+        } else {
+            let content = makeSettingsContentView()
+            root.addArrangedSubview(content)
+            content.heightAnchor.constraint(equalTo: background.heightAnchor, constant: -54).isActive = true
+        }
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: background.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: background.topAnchor),
@@ -322,57 +358,115 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
 
         root.addArrangedSubview(settingsHeaderView())
         root.addArrangedSubview(separator())
-        root.addArrangedSubview(hotkeyRow(
-            title: t("Диктовка", "Dictation"),
-            shortcut: draft.dictationHotkey,
-            kind: .dictation,
-            toolTip: t("Начать запись. Повторное нажатие завершает её выбранным способом.",
-                       "Start recording. Press again to finish using the selected action.")
-        ))
-        root.addArrangedSubview(primaryCompletionBehaviorRow(draft))
-        root.addArrangedSubview(alternateCompletionRow(draft))
-        root.addArrangedSubview(enterDelayRow(draft))
-        root.addArrangedSubview(separator())
-        root.addArrangedSubview(aiCleanupSection(draft))
-        root.addArrangedSubview(separator())
-        root.addArrangedSubview(hotkeyRow(
-            title: t("История", "History"),
-            shortcut: draft.historyHotkey,
-            kind: .history,
-            toolTip: t("Открыть или закрыть последние транскрипции.",
-                       "Open or close recent transcriptions.")
-        ))
-        root.addArrangedSubview(separator())
-        root.addArrangedSubview(audioFileOutputDirectoryRow(draft))
-        root.addArrangedSubview(separator())
-        root.addArrangedSubview(microphoneSettingsRow(draft))
-        root.addArrangedSubview(separator())
-        root.addArrangedSubview(panelLabel(t("Обработка текста", "Text processing"),
-                                           size: 12,
-                                           weight: .semibold,
-                                           color: .secondaryLabelColor))
-        root.addArrangedSubview(removeFinalPeriodRow(draft))
-        root.addArrangedSubview(separator())
-        root.addArrangedSubview(popupRow(
-            title: t("Размер капсулы", "Capsule size"),
-            detail: t("Размер плавающего индикатора записи.",
-                      "Size of the floating recording indicator."),
-            selectedValue: draft.hudSize.rawValue,
-            options: RecordingHUDSize.allCases.map { (localizedHUDSizeName($0), $0.rawValue) },
-            action: #selector(selectRecordingHUDSize(_:)),
-            toolTip: t("Выбрать компактную, обычную или крупную капсулу.",
-                       "Choose a compact, standard, or large capsule.")
-        ))
 
-        root.addArrangedSubview(separator())
-        root.addArrangedSubview(permissionsRecoveryRow())
+        if selectedSection == 1 {
+            // Диктовка
+            root.addArrangedSubview(sectionHeader(t("Диктовка", "Dictation")))
+            root.addArrangedSubview(hotkeyRow(
+                title: t("Горячая клавиша", "Shortcut"),
+                shortcut: draft.dictationHotkey,
+                kind: .dictation,
+                toolTip: t("Начать запись. Повторное нажатие завершает её выбранным способом.",
+                           "Start recording. Press again to finish using the selected action.")
+            ))
+            root.addArrangedSubview(primaryCompletionBehaviorRow(draft))
+            root.addArrangedSubview(alternateCompletionRow(draft))
+            root.addArrangedSubview(enterDelayRow(draft))
+            root.addArrangedSubview(hotkeyRow(
+                title: t("История", "History"),
+                shortcut: draft.historyHotkey,
+                kind: .history,
+                toolTip: t("Открыть или закрыть последние транскрипции.",
+                           "Open or close recent transcriptions.")
+            ))
+            root.addArrangedSubview(separator())
+
+        }
+        if selectedSection == 2 {
+            // Текст
+            root.addArrangedSubview(sectionHeader(t("Обработка текста", "Text processing")))
+            root.addArrangedSubview(removeFinalPeriodRow(draft))
+            root.addArrangedSubview(toggleRow(
+                title: t("Убирать слова-паразиты", "Remove filler words"),
+                detail: t("Удаляет «эм», «ну», «uh», «um» и похожие вставки из распознанного текста.",
+                          "Removes “um”, “uh” and similar fillers from the transcribed text."),
+                option: .removeFillerWords,
+                isOn: draft.removeFillerWords
+            ))
+            root.addArrangedSubview(aiCleanupSection(draft))
+            root.addArrangedSubview(separator())
+
+        }
+        if selectedSection == 3 {
+            // Звук
+            root.addArrangedSubview(sectionHeader(t("Звук", "Audio")))
+            root.addArrangedSubview(microphoneSettingsRow(draft))
+            root.addArrangedSubview(toggleRow(
+                title: t("Звуки начала и конца записи", "Start and stop sounds"),
+                detail: t("Короткий сигнал при старте, завершении и ошибке.",
+                          "A short cue when recording starts, stops, or fails."),
+                option: .feedbackSounds,
+                isOn: draft.playFeedbackSounds
+            ))
+            root.addArrangedSubview(toggleRow(
+                title: t("Приглушать звук на время записи", "Mute while recording"),
+                detail: t("Системный звук выключается, пока идёт диктовка, и возвращается после неё.",
+                          "System audio is muted during dictation and restored afterwards."),
+                option: .muteWhileRecording,
+                isOn: draft.muteWhileRecording
+            ))
+            root.addArrangedSubview(separator())
+
+        }
+        if selectedSection == 4 {
+            // Внешний вид
+            root.addArrangedSubview(sectionHeader(t("Индикатор записи", "Recording indicator")))
+            root.addArrangedSubview(toggleRow(
+                title: t("Показывать индикатор", "Show indicator"),
+                detail: t("Плавающая капсула с анимацией во время записи и распознавания.",
+                          "Floating capsule with animation while recording and transcribing."),
+                option: .showWaveform,
+                isOn: draft.showRecordingWaveform
+            ))
+            root.addArrangedSubview(popupRow(
+                title: t("Анимация", "Animation"),
+                detail: t("Как выглядит индикатор во время записи. Когда запись не идёт, на экране ничего нет.",
+                          "How the indicator looks while recording. Nothing is shown on screen when idle."),
+                selectedValue: draft.hudAnimationStyle.rawValue,
+                options: RecordingHUDAnimationStyle.allCases.map { (localizedHUDAnimationName($0), $0.rawValue) },
+                action: #selector(selectRecordingHUDAnimationStyle(_:)),
+                toolTip: t("Выбрать капсулу, светящуюся волну или строку «Слушаю…».", "Choose the capsule, the glowing wave, or the “Listening…” bar.")
+            ))
+            root.addArrangedSubview(popupRow(
+                title: t("Размер индикатора", "Indicator size"),
+                detail: t("Размер плавающего индикатора записи.",
+                          "Size of the floating recording indicator."),
+                selectedValue: draft.hudSize.rawValue,
+                options: RecordingHUDSize.allCases.map { (localizedHUDSizeName($0), $0.rawValue) },
+                action: #selector(selectRecordingHUDSize(_:)),
+                toolTip: t("Выбрать компактную, обычную или крупную капсулу.",
+                           "Choose a compact, standard, or large capsule.")
+            ))
+            root.addArrangedSubview(separator())
+
+        }
+        if selectedSection == 5 {
+            // Файлы и модель
+            root.addArrangedSubview(sectionHeader(t("Файлы и модель", "Files and model")))
+            root.addArrangedSubview(audioFileOutputDirectoryRow(draft))
+            root.addArrangedSubview(speechModelRow(draft))
+
+            root.addArrangedSubview(separator())
+        }
+        if selectedSection == 6 {
+            root.addArrangedSubview(sectionHeader(t("Разрешения macOS", "macOS permissions")))
+            root.addArrangedSubview(compactPermissionsCard())
+            root.addArrangedSubview(permissionsRecoveryRow())
+        }
         root.addArrangedSubview(settingsActionsRow(draft: draft))
         root.addArrangedSubview(privacyInfoView())
 
-        let background = NSVisualEffectView()
-        background.material = .underWindowBackground
-        background.blendingMode = .behindWindow
-        background.state = .active
+        let background = NSView()
 
         let scroll = NSScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -1425,6 +1519,145 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         return row
     }
 
+    // MARK: - Секции и переключатели настроек
+
+    private enum DraftOption: String {
+        case removeFillerWords, feedbackSounds, muteWhileRecording, showWaveform
+    }
+
+    private func sectionHeader(_ title: String) -> NSView {
+        panelLabel(title.uppercased(), size: 11, weight: .semibold, color: .secondaryLabelColor)
+    }
+
+    /// Строка «заголовок + пояснение + переключатель» для булевых опций черновика.
+    private func toggleRow(title: String, detail: String, option: DraftOption, isOn: Bool) -> NSView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 14
+
+        let text = NSStackView()
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        text.addArrangedSubview(panelLabel(title, size: 13, weight: .semibold))
+        let detailLabel = panelLabel(detail, size: 12, color: .secondaryLabelColor)
+        detailLabel.maximumNumberOfLines = 2
+        detailLabel.preferredMaxLayoutWidth = 500
+        text.addArrangedSubview(detailLabel)
+
+        let toggle = NSSwitch()
+        toggle.identifier = NSUserInterfaceItemIdentifier(option.rawValue)
+        toggle.target = self
+        toggle.action = #selector(toggleDraftOption(_:))
+        toggle.state = isOn ? .on : .off
+        toggle.isEnabled = serviceOperation == nil
+        toggle.toolTip = detail
+        toggle.setContentHuggingPriority(.required, for: .horizontal)
+
+        row.addArrangedSubview(text)
+        row.addArrangedSubview(NSView())
+        row.addArrangedSubview(toggle)
+        return row
+    }
+
+    @objc private func toggleDraftOption(_ sender: NSSwitch) {
+        guard let raw = sender.identifier?.rawValue, let option = DraftOption(rawValue: raw) else { return }
+        var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
+        let isOn = sender.state == .on
+        switch option {
+        case .removeFillerWords: draft.removeFillerWords = isOn
+        case .feedbackSounds: draft.playFeedbackSounds = isOn
+        case .muteWhileRecording: draft.muteWhileRecording = isOn
+        case .showWaveform: draft.showRecordingWaveform = isOn
+        }
+        settingsDraft = draft
+        refreshSettingsWindow()
+    }
+
+    @objc private func selectRecordingHUDAnimationStyle(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let style = RecordingHUDAnimationStyle(rawValue: raw) else { return }
+        var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
+        draft.hudAnimationStyle = style
+        settingsDraft = draft
+        refreshSettingsWindow()
+    }
+
+    private func localizedHUDAnimationName(_ style: RecordingHUDAnimationStyle) -> String {
+        switch style {
+        case .bars: return t("Капсула со столбиками", "Capsule with bars")
+        case .glow: return t("Светящаяся волна", "Glowing wave")
+        case .listening: return t("Строка «Слушаю…»", "“Listening…” bar")
+        }
+    }
+
+    /// Выбор локальной модели распознавания, её статус и быстрый доступ к папке.
+    private func speechModelRow(_ draft: ControlPanelSettingsDraft) -> NSView {
+        let profile = draft.speechModelProfile
+        let installed = speechModelCacheExists(for: profile)
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 14
+
+        let text = NSStackView()
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        text.addArrangedSubview(panelLabel(t("Модель распознавания", "Speech model"), size: 13, weight: .semibold))
+        let status = installed
+            ? t("загружена", "installed")
+            : t("будет загружена при сохранении (\(profile.downloadSizeText))",
+                "will be downloaded on save (\(profile.downloadSizeText))")
+        let detail = panelLabel(
+            t("\(status) · работает на устройстве, без облака",
+              "\(status) · runs on this Mac, no cloud"),
+            size: 12, color: .secondaryLabelColor)
+        detail.maximumNumberOfLines = 2
+        detail.preferredMaxLayoutWidth = 380
+        text.addArrangedSubview(detail)
+
+        let popup = NSPopUpButton()
+        popup.target = self
+        popup.action = #selector(selectSpeechModelProfile(_:))
+        popup.toolTip = t("Parakeet быстрее и легче, Whisper может быть точнее на русском.",
+                          "Parakeet is faster and lighter; Whisper may be more accurate on Russian.")
+        for option in SpeechModelProfile.selectable {
+            popup.addItem(withTitle: option.shortName)
+            popup.lastItem?.representedObject = option.rawValue
+        }
+        if let item = popup.itemArray.first(where: { $0.representedObject as? String == profile.rawValue }) {
+            popup.select(item)
+        }
+        popup.isEnabled = serviceOperation == nil
+        popup.setContentHuggingPriority(.required, for: .horizontal)
+
+        let reveal = panelButton(t("Показать в Finder", "Show in Finder"),
+                                 action: #selector(revealSpeechModelClicked(_:)))
+        reveal.isEnabled = installed
+        row.addArrangedSubview(text)
+        row.addArrangedSubview(NSView())
+        row.addArrangedSubview(popup)
+        row.addArrangedSubview(reveal)
+        return row
+    }
+
+    @objc private func selectSpeechModelProfile(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let profile = SpeechModelProfile(rawValue: raw) else { return }
+        var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
+        draft.speechModelProfile = profile
+        settingsDraft = draft
+        refreshSettingsWindow()
+    }
+
+    @objc private func revealSpeechModelClicked(_ sender: NSButton) {
+        let profile = (settingsDraft ?? ControlPanelSettingsDraft(settings: settings)).speechModelProfile
+        let directory = speechModelCacheDirectory(for: profile)
+        NSWorkspace.shared.activateFileViewerSelecting([directory])
+    }
+
     private func removeFinalPeriodRow(_ draft: ControlPanelSettingsDraft) -> NSView {
         let row = NSStackView()
         row.orientation = .horizontal
@@ -2103,48 +2336,19 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
     }
 
     @objc private func openSettingsClicked(_ sender: NSButton) {
-        if let settingsWindow {
-            refreshSettingsWindow()
-            settingsWindow.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
+        selectSettingsSection(1)
+    }
 
-        settingsDraft = ControlPanelSettingsDraft(settings: settings)
-        let visibleFrame = (window?.screen ?? NSScreen.main)?.visibleFrame
-        let contentHeight = settingsWindowContentHeight(
-            visibleScreenHeight: visibleFrame?.height
-        )
+    @objc private func selectSection(_ sender: NSButton) {
+        selectSettingsSection(sender.tag)
+    }
 
-        let settingsWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: contentHeight),
-            styleMask: [.titled, .closable, .miniaturizable],
-            backing: .buffered,
-            defer: false
-        )
-        settingsWindow.title = t("Настройки VoiceSwap", "VoiceSwap Settings")
-        settingsWindow.contentMinSize = NSSize(width: 680, height: contentHeight)
-        settingsWindow.contentMaxSize = NSSize(width: 680, height: contentHeight)
-        settingsWindow.isReleasedWhenClosed = false
-        settingsWindow.delegate = self
-        settingsWindow.contentView = makeSettingsContentView()
-        if let mainWindow = window, let visibleFrame {
-            let mainFrame = mainWindow.frame
-            let preferredRight = mainFrame.maxX + 14
-            let preferredLeft = mainFrame.minX - settingsWindow.frame.width - 14
-            let x = preferredRight + settingsWindow.frame.width <= visibleFrame.maxX
-                ? preferredRight
-                : max(visibleFrame.minX, preferredLeft)
-            let y = min(max(visibleFrame.minY,
-                            mainFrame.maxY - settingsWindow.frame.height),
-                        visibleFrame.maxY - settingsWindow.frame.height)
-            settingsWindow.setFrameOrigin(NSPoint(x: x, y: y))
-        } else {
-            settingsWindow.center()
-        }
-        self.settingsWindow = settingsWindow
-        settingsWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+    private func selectSettingsSection(_ section: Int) {
+        captureAISettingsFields()
+        if settingsDraft == nil { settingsDraft = ControlPanelSettingsDraft(settings: settings) }
+        selectedSection = section
+        settingsWindow = window
+        refresh(force: true)
     }
 
     @objc private func recordDictationShortcutClicked(_ sender: NSButton) {
@@ -2493,6 +2697,12 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         settings.recordingHUDTranscribingColor = draft.transcribingColor
         settings.recordingHUDBackgroundStyle = draft.backgroundStyle
         settings.recordingHUDSize = draft.hudSize
+        settings.recordingHUDAnimationStyle = draft.hudAnimationStyle
+        settings.playFeedbackSounds = draft.playFeedbackSounds
+        settings.muteWhileRecording = draft.muteWhileRecording
+        settings.removeFillerWords = draft.removeFillerWords
+        settings.showRecordingWaveform = draft.showRecordingWaveform
+        settings.speechModelProfile = draft.speechModelProfile
         settings.agentEnabled = true
         _ = settings.refreshFromDisk()
         settingsDraft = ControlPanelSettingsDraft(settings: settings)
@@ -2504,7 +2714,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         )
         lastRenderFingerprint = ""
         refresh(force: true)
-        settingsWindow?.performClose(sender)
+        refreshSettingsWindow()
     }
 
     private func captureAISettingsFields() {
@@ -2529,7 +2739,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         if captureFields {
             captureAISettingsFields()
         }
-        settingsWindow.contentView = makeSettingsContentView()
+        settingsWindow.contentView = makeContentView()
         settingsWindow.contentView?.layoutSubtreeIfNeeded()
         guard previousOffset > 0,
               let scroll = settingsScrollView,
