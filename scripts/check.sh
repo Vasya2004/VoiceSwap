@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-bash -n install.sh install-molvy.sh scripts/build-app.sh scripts/check.sh scripts/package-model.sh scripts/install-local.sh scripts/prepare-release.sh scripts/test-install.sh uninstall.sh
+bash -n install.sh install-molvy.sh scripts/notarize.sh scripts/update-signing-key.sh scripts/build-app.sh scripts/check.sh scripts/package-model.sh scripts/install-local.sh scripts/prepare-release.sh scripts/test-install.sh uninstall.sh
 plutil -lint swift/Info.plist entitlements.plist
 python3 -m py_compile scripts/test-download.py && rm -rf scripts/__pycache__
 

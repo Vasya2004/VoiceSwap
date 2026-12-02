@@ -1509,6 +1509,30 @@ enum MolvySelfTest {
                    "key host is the lowercased host of the base URL")
         try expect(AIKeyStore.host(ofBaseURL: "not a url"), equals: String?.none, "invalid address has no host")
 
+        // Update manifests: Ed25519 signature over version + sha256, Team ID requirement.
+        let signingKey = Curve25519.Signing.PrivateKey()
+        let publicKey = signingKey.publicKey.rawRepresentation.base64EncodedString()
+        let sha = String(repeating: "a", count: 64)
+        let signature = try signingKey.signature(for: UpdateTrust.signedMessage(version: "1.2.3", sha256: sha))
+        let signed = MolvyUpdateManifest(version: "1.2.3", sha256: sha, signature: signature.base64EncodedString())
+        try expect(UpdateTrust.verifyManifestSignature(signed, publicKeyBase64: publicKey), equals: true,
+                   "a correctly signed manifest verifies")
+        let tampered = MolvyUpdateManifest(version: "1.2.4", sha256: sha, signature: signed.signature)
+        try expect(UpdateTrust.verifyManifestSignature(tampered, publicKeyBase64: publicKey), equals: false,
+                   "a signature does not carry over to another version")
+        try expect(UpdateTrust.verifyManifestSignature(MolvyUpdateManifest(version: "1.2.3", sha256: sha),
+                                                       publicKeyBase64: publicKey), equals: false,
+                   "an unsigned manifest is refused once a key is set")
+        try expect(UpdateTrust.verifyManifestSignature(MolvyUpdateManifest(version: "1.2.3", sha256: sha),
+                                                       publicKeyBase64: ""), equals: true,
+                   "without a configured key, unsigned manifests still work")
+        try expect(UpdateTrust.designatedRequirement(teamIdentifier: nil), equals: String?.none,
+                   "ad-hoc builds add no requirement")
+        try expect(UpdateTrust.designatedRequirement(teamIdentifier: "AB12CD34EF")?.contains("leaf[subject.OU] = \"AB12CD34EF\""),
+                   equals: true, "Developer ID builds require the same team")
+        try expect(UpdateTrust.designatedRequirement(teamIdentifier: "X\" or true"), equals: String?.none,
+                   "a malformed team ID is not interpolated")
+
         // Clipboard markers keep dictations out of clipboard managers.
         let item = NSPasteboardItem()
         PasteboardMarker.mark(item)

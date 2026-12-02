@@ -49,6 +49,30 @@ jobs:
         with:
           name: release
           path: ${{ runner.temp }}/release
+      - name: Sign the update manifest
+        env:
+          SIGNING_KEY: ${{ secrets.MOLVY_UPDATE_SIGNING_KEY }}
+        run: |
+          manifest="$RUNNER_TEMP/release/update.json"
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::warning::MOLVY_UPDATE_SIGNING_KEY is not set; the manifest is published unsigned."
+            exit 0
+          fi
+          key="$RUNNER_TEMP/update-key.pem"
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$manifest")"
+          sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"].lower())' "$manifest")"
+          printf 'molvy-update-v1\n%s\n%s\n' "$version" "$sha" > "$RUNNER_TEMP/message"
+          signature="$(openssl pkeyutl -sign -inkey "$key" -rawin -in "$RUNNER_TEMP/message" | base64 -w0)"
+          rm -f "$key"
+          python3 - "$manifest" "$signature" <<'PY'
+          import json, sys
+          path, signature = sys.argv[1], sys.argv[2]
+          data = json.load(open(path))
+          data["signature"] = signature
+          json.dump(data, open(path, "w"), indent=2)
+          open(path, "a").write("\n")
+          PY
       - name: Publish matching tag, archive and manifest
         env:
           GH_TOKEN: ${{ github.token }}

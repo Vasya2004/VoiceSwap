@@ -157,6 +157,8 @@ enum UpdateCheck {
 struct MolvyUpdateManifest: Decodable, Equatable, Sendable {
     let version: String
     let sha256: String
+    /// Base64 Ed25519 signature of `UpdateTrust.signedMessage` (absent in older manifests).
+    var signature: String? = nil
 }
 
 struct PreparedMolvyUpdate: Sendable {
@@ -253,6 +255,9 @@ enum MolvyUpdateInstaller {
                 actual: manifest.version
             )
         }
+        guard UpdateTrust.verifyManifestSignature(manifest) else {
+            throw MolvyUpdateInstallerError.invalidManifest
+        }
         return manifest
     }
 
@@ -348,8 +353,11 @@ enum MolvyUpdateInstaller {
             }
         }
 
-        let signature = MolvyAgentService.run("/usr/bin/codesign",
-                                                      ["--verify", "--deep", "--strict", appURL.path])
+        var verifyArguments = ["--verify", "--deep", "--strict"]
+        if let requirement = UpdateTrust.designatedRequirement(teamIdentifier: UpdateTrust.runningTeamIdentifier()) {
+            verifyArguments.append("-R=\(requirement)")
+        }
+        let signature = MolvyAgentService.run("/usr/bin/codesign", verifyArguments + [appURL.path])
         guard signature.status == 0 else {
             throw MolvyUpdateInstallerError.invalidBundle("codesign: \(signature.output)")
         }
