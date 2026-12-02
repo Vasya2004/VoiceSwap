@@ -274,7 +274,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         navigation.spacing = 9
         navigation.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(navigation)
-        navigation.addArrangedSubview(panelSymbol("waveform", color: .systemPurple,
+        navigation.addArrangedSubview(panelSymbol("waveform", color: MolvyBrand.accent,
             description: "Molvy", pointSize: 28))
         navigation.addArrangedSubview(panelLabel("Molvy", size: 23, weight: .semibold))
         let sections = [("Обзор", "Overview"), ("Диктовка", "Dictation"),
@@ -288,9 +288,9 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
             button.wantsLayer = true
             button.layer?.cornerRadius = 7
             button.layer?.backgroundColor = (index == selectedSection
-                ? NSColor.systemPurple.withAlphaComponent(0.18) : NSColor.clear).cgColor
+                ? MolvyBrand.accentTint : NSColor.clear).cgColor
             button.attributedTitle = NSAttributedString(string: t(section.0, section.1), attributes: [
-                .foregroundColor: index == selectedSection ? NSColor.systemPurple : NSColor.labelColor,
+                .foregroundColor: index == selectedSection ? MolvyBrand.accentText : NSColor.labelColor,
                 .font: NSFont.systemFont(ofSize: 13, weight: index == selectedSection ? .semibold : .regular)
             ])
             button.alignment = .left
@@ -703,7 +703,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         header.orientation = .horizontal
         header.alignment = .centerY
         header.spacing = 8
-        let color: NSColor = missing.isEmpty ? .systemGreen : .systemOrange
+        let color: NSColor = missing.isEmpty ? MolvyBrand.success : MolvyBrand.warning
         header.addArrangedSubview(panelSymbol(missing.isEmpty ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
                                               color: color,
                                               description: t("Разрешения macOS", "macOS permissions"),
@@ -810,19 +810,19 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
                                                    buttonToolTip: String?) {
         switch updateState {
         case .checking:
-            return ("arrow.triangle.2.circlepath", .systemBlue,
+            return ("arrow.triangle.2.circlepath", MolvyBrand.accentText,
                     t("Проверяю обновления", "Checking for updates"),
                     t("Установлена v\(currentBundleVersion())", "Installed v\(currentBundleVersion())"),
                     nil, nil, false, nil)
         case .upToDate:
-            return ("checkmark.circle.fill", .systemGreen,
+            return ("checkmark.circle.fill", MolvyBrand.success,
                     t("Molvy актуален", "Molvy is up to date"),
                     t("Установлена последняя версия v\(currentBundleVersion())",
                       "Latest version v\(currentBundleVersion()) is installed"),
                     t("Проверить", "Check"), #selector(updateButtonClicked(_:)), true,
                     t("Проверить GitHub Releases ещё раз", "Check GitHub Releases again"))
         case .available(let release):
-            return ("arrow.down.circle.fill", .systemBlue,
+            return ("arrow.down.circle.fill", MolvyBrand.accentText,
                     t("Доступна версия v\(release.version)", "Version v\(release.version) is available"),
                     t("Скачается, проверится и установится автоматически",
                       "Downloads, verifies, and installs automatically"),
@@ -830,11 +830,11 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
                     t("Обновить Molvy до v\(release.version) одной кнопкой",
                       "Update Molvy to v\(release.version) with one click"))
         case .preparing(let version, let phase):
-            return ("arrow.down.circle", .systemBlue,
+            return ("arrow.down.circle", MolvyBrand.accentText,
                     t("Обновляю до v\(version)", "Updating to v\(version)"),
                     phase, nil, nil, false, nil)
         case .failed(let message):
-            return ("exclamationmark.triangle.fill", .systemRed,
+            return ("exclamationmark.triangle.fill", MolvyBrand.danger,
                     t("Обновление не проверено", "Update check failed"),
                     message,
                     t("Повторить", "Retry"), #selector(updateButtonClicked(_:)), true,
@@ -898,13 +898,13 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
                         localizedServiceDetail(state),
                         colorForStatus(state.status))
             }
-            return (operationTitle(operation), operationDetail(operation), .systemBlue)
+            return (operationTitle(operation), operationDetail(operation), MolvyBrand.accentText)
         }
         if running, let state {
             if ["ready", "recording", "transcribing"].contains(state.status) {
                 return (t("Работает", "Running"),
                         t("Фоновая служба включена.", "The background service is running."),
-                        .systemGreen)
+                        MolvyBrand.success)
             }
             if state.status == "starting" {
                 return (localizedStartupStatus(state),
@@ -916,12 +916,12 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         if running {
             return (t("Запускается", "Starting"),
                     t("Фоновый процесс запущен и готовит модель.", "The background process is preparing the model."),
-                    .systemOrange)
+                    MolvyBrand.warning)
         }
         return (settings.agentEnabled ? t("Остановлена", "Stopped") : t("Выключена", "Off"),
                 t("Хоткей не работает, пока служба не запущена.",
                   "The shortcut is unavailable until the service starts."),
-                settings.agentEnabled ? .systemRed : .secondaryLabelColor)
+                settings.agentEnabled ? MolvyBrand.danger : .secondaryLabelColor)
     }
 
     private func checkForUpdates() {
@@ -1394,7 +1394,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
                                 action: #selector(openAIProviderDocsClicked(_:)))
         docsLink.isBordered = false
         docsLink.font = .systemFont(ofSize: 11.5)
-        docsLink.contentTintColor = .systemBlue
+        docsLink.contentTintColor = MolvyBrand.accentText
         docsLink.toolTip = "https://console.groq.com/keys"
         docsLink.setContentHuggingPriority(.required, for: .horizontal)
         section.addArrangedSubview(docsLink)
@@ -1800,7 +1800,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
                 : t("Все изменения сохранены", "All changes are saved")),
             size: 11.5,
             weight: .medium,
-            color: validation == nil ? .secondaryLabelColor : .systemRed
+            color: validation == nil ? .secondaryLabelColor : MolvyBrand.danger
         )
         message.toolTip = validation
         row.addArrangedSubview(message)
@@ -2172,9 +2172,9 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     private func colorForStatus(_ raw: String) -> NSColor {
         switch raw {
-        case "ready", "recording", "transcribing": return .systemGreen
-        case "starting", "needs_permissions", "stopping": return .systemOrange
-        case "error", "stopped": return .systemRed
+        case "ready", "recording", "transcribing": return MolvyBrand.success
+        case "starting", "needs_permissions", "stopping": return MolvyBrand.warning
+        case "error", "stopped": return MolvyBrand.danger
         default: return .secondaryLabelColor
         }
     }
@@ -2204,6 +2204,8 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
     private func localizedColorName(_ color: RecordingHUDAccentColor) -> String {
         guard language == .russian else { return color.displayName }
         switch color {
+        case .molvy: return "Оранжевый Molvy"
+        case .peach: return "Персиковый"
         case .red: return "Красный"
         case .orange: return "Оранжевый"
         case .pink: return "Розовый"

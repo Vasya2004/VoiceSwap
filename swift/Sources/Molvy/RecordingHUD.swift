@@ -69,13 +69,13 @@ final class RecordingHUDView: NSView {
         }
     }
 
-    var recordingColor: NSColor = .systemRed {
+    var recordingColor: NSColor = MolvyBrand.accent {
         didSet {
             if !oldValue.isEqual(recordingColor) { needsDisplay = true }
         }
     }
 
-    var transcribingColor: NSColor = NSColor(calibratedRed: 0.0, green: 0.44, blue: 1.0, alpha: 1) {
+    var transcribingColor: NSColor = MolvyBrand.accentCore {
         didSet {
             if !oldValue.isEqual(transcribingColor) { needsDisplay = true }
         }
@@ -176,9 +176,9 @@ final class RecordingHUDView: NSView {
         capsule.fill()
         let accent: NSColor
         switch mode {
-        case .success:      accent = .systemGreen
+        case .success:      accent = MolvyBrand.hudSuccess
         case .transcribing: accent = transcribingColor
-        case .error:        accent = .systemYellow
+        case .error:        accent = MolvyBrand.hudWarning
         case .recording:    accent = recordingColor
         }
         let vividAccent = accent
@@ -333,14 +333,14 @@ final class RecordingHUDView: NSView {
         path.move(to: NSPoint(x: rect.midX - 6 * visualScale, y: rect.midY))
         path.line(to: NSPoint(x: rect.midX - 2 * visualScale, y: rect.midY + 4 * visualScale))
         path.line(to: NSPoint(x: rect.midX + 7 * visualScale, y: rect.midY - 5 * visualScale))
-        NSColor.systemGreen.setStroke()
+        MolvyBrand.hudSuccess.setStroke()
         path.stroke()
     }
 
     /// Static exclamation mark drawn inside the yellow error capsule.
     private func drawErrorIndicator(in capsuleRect: NSRect) {
         let visualScale = self.visualScale
-        let accent = NSColor.systemYellow
+        let accent = MolvyBrand.hudWarning
         let stemWidth: CGFloat = 2.4 * visualScale
         let stemHeight: CGFloat = min(capsuleRect.height * 0.38, 9 * visualScale)
         let dotDiameter: CGFloat = 2.4 * visualScale
@@ -435,8 +435,8 @@ func exportRecordingHUDAnimationFrames(to directory: URL) throws {
 
     let view = RecordingHUDView(frame: NSRect(origin: .zero, size: pointSize))
     view.visualScale = hudSize.visualScale
-    view.recordingColor = .white
-    view.transcribingColor = .white
+    view.recordingColor = MolvyBrand.accent
+    view.transcribingColor = MolvyBrand.accentCore
     view.backgroundStyle = .dark
     view.showsCapsuleStroke = false
     view.mode = .recording
@@ -601,15 +601,15 @@ extension RecordingHUDView {
             let ribbons: [(freq: CGFloat, speed: CGFloat, gain: CGFloat)] = [
                 (1.55, 1.0, 1.0), (2.25, -1.35, 0.72), (3.05, 0.8, 0.46),
             ]
-            // Слои обводки: от широкого красного ореола до тонкого белого ядра.
+            // Слои обводки: от широкого оранжевого ореола до тонкого белого ядра.
             let layers: [(width: CGFloat, color: NSColor)] = mode == .success
-                ? [(18, NSColor.systemGreen.withAlphaComponent(0.12)), (6, NSColor.systemGreen.withAlphaComponent(0.55)), (2, NSColor.systemGreen.withAlphaComponent(1))]
+                ? [(18, MolvyBrand.hudSuccess.withAlphaComponent(0.12)), (6, MolvyBrand.hudSuccess.withAlphaComponent(0.55)), (2, MolvyBrand.hudSuccess.withAlphaComponent(1))]
                 : isError
-                ? [(8, NSColor.systemYellow.withAlphaComponent(0.10)), (3, NSColor.systemYellow.withAlphaComponent(0.9))]
-                : [(22, NSColor(calibratedRed: 0.90, green: 0.12, blue: 0.06, alpha: 0.05)),
-                   (10, NSColor(calibratedRed: 0.95, green: 0.18, blue: 0.08, alpha: 0.08)),
-                   (5, NSColor(calibratedRed: 1.00, green: 0.42, blue: 0.14, alpha: 0.20)),
-                   (2.2, NSColor(calibratedRed: 1.00, green: 0.70, blue: 0.40, alpha: 0.55)),
+                ? [(8, MolvyBrand.hudWarning.withAlphaComponent(0.10)), (3, MolvyBrand.hudWarning.withAlphaComponent(0.9))]
+                : [(22, MolvyBrand.accent.withAlphaComponent(0.05)),
+                   (10, MolvyBrand.accent.withAlphaComponent(0.08)),
+                   (5, MolvyBrand.accent.withAlphaComponent(0.20)),
+                   (2.2, MolvyBrand.accentCore.withAlphaComponent(0.55)),
                    (0.9, NSColor(calibratedRed: 1.00, green: 0.97, blue: 0.90, alpha: 0.96))]
 
             NSGraphicsContext.current?.compositingOperation = .plusLighter
@@ -659,12 +659,12 @@ extension RecordingHUDView {
             let unit = visualScale / 1.5
             let rect = bounds.insetBy(dx: 2 * unit, dy: 2 * unit)
             let isError = mode == .error
-            let accent = mode == .success ? NSColor.systemGreen : isError
-                ? NSColor.systemYellow
-                : NSColor(calibratedRed: 1.0, green: 0.76, blue: 0.48, alpha: 1)
+            let accent = mode == .success ? MolvyBrand.hudSuccess : isError
+                ? MolvyBrand.hudWarning
+                : MolvyBrand.accentCore
 
             let pill = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
-            NSColor(calibratedRed: 0.36, green: 0.26, blue: 0.21, alpha: 0.96).setFill()
+            MolvyBrand.hudSurface.withAlphaComponent(0.96).setFill()
             pill.fill()
             NSColor(calibratedWhite: 1, alpha: 0.08).setStroke()
             pill.lineWidth = 1 * unit

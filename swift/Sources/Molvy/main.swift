@@ -592,6 +592,8 @@ let RECENT_TRANSCRIPT_LIMIT_DISPLAY: [RecentTranscriptLimit: String] = [
 ]
 
 enum RecordingHUDAccentColor: String, CaseIterable {
+    case molvy
+    case peach
     case red
     case orange
     case pink
@@ -603,6 +605,8 @@ enum RecordingHUDAccentColor: String, CaseIterable {
 
     var displayName: String {
         switch self {
+        case .molvy: return "Molvy Orange"
+        case .peach: return "Peach"
         case .red: return "Red"
         case .orange: return "Orange"
         case .pink: return "Pink"
@@ -616,6 +620,8 @@ enum RecordingHUDAccentColor: String, CaseIterable {
 
     var nsColor: NSColor {
         switch self {
+        case .molvy: return MolvyBrand.accent
+        case .peach: return MolvyBrand.accentCore
         case .red: return .systemRed
         case .orange: return .systemOrange
         case .pink: return .systemPink
@@ -3069,7 +3075,7 @@ final class Settings: @unchecked Sendable {
         get {
             guard let raw = defaults.string(forKey: Self.keyRecordingHUDRecordingColor),
                   let color = RecordingHUDAccentColor(rawValue: raw) else {
-                return .red
+                return .molvy
             }
             return color
         }
@@ -3083,7 +3089,7 @@ final class Settings: @unchecked Sendable {
         get {
             guard let raw = defaults.string(forKey: Self.keyRecordingHUDTranscribingColor),
                   let color = RecordingHUDAccentColor(rawValue: raw) else {
-                return .blue
+                return .peach
             }
             return color
         }
@@ -7644,7 +7650,7 @@ final class HistoryItemLabel: NSTextField {
 final class HistoryDeleteButton: NSButton {
     let historyIndex: Int
     private let normalBackground = NSColor.clear
-    private let hoverBackground = NSColor.systemRed.withAlphaComponent(0.12)
+    private let hoverBackground = MolvyBrand.danger.withAlphaComponent(0.12)
 
     init(historyIndex: Int) {
         self.historyIndex = historyIndex
@@ -7690,7 +7696,7 @@ final class HistoryDeleteButton: NSButton {
 
     func setHovered(_ hovered: Bool) {
         layer?.backgroundColor = (hovered ? hoverBackground : normalBackground).cgColor
-        contentTintColor = hovered ? .systemRed : .tertiaryLabelColor
+        contentTintColor = hovered ? MolvyBrand.danger : .tertiaryLabelColor
     }
 }
 
@@ -8119,7 +8125,7 @@ final class DictationUsageChartView: NSView {
                               y: plot.maxY - height,
                               width: barWidth,
                               height: height)
-            let color: NSColor = index == peakIndex && value > 0 ? .systemPink : .systemBlue
+            let color: NSColor = index == peakIndex && value > 0 ? MolvyBrand.accent : MolvyBrand.accentCore
             color.withAlphaComponent(value > 0 ? 0.78 : 0.16).setFill()
             NSBezierPath(roundedRect: rect, xRadius: min(7, barWidth / 2), yRadius: min(7, barWidth / 2)).fill()
 
@@ -8233,7 +8239,7 @@ final class DictationSpeechTimeChartView: NSView {
             appendSmoothCurve(to: area, moveToFirst: false)
             area.line(to: NSPoint(x: last.x, y: plot.maxY))
             area.close()
-            NSColor.systemOrange.withAlphaComponent(0.10).setFill()
+            MolvyBrand.accent.withAlphaComponent(0.10).setFill()
             area.fill()
 
             let line = NSBezierPath()
@@ -8241,7 +8247,7 @@ final class DictationSpeechTimeChartView: NSView {
             line.lineWidth = 3
             line.lineCapStyle = .round
             line.lineJoinStyle = .round
-            NSColor.systemOrange.withAlphaComponent(0.88).setStroke()
+            MolvyBrand.accent.withAlphaComponent(0.88).setStroke()
             line.stroke()
         }
 
@@ -8255,7 +8261,7 @@ final class DictationSpeechTimeChartView: NSView {
             guard index < points.count else { continue }
             let point = points[index]
             let dotRadius: CGFloat = index == peakIndex && values[index] > 0 ? 5.5 : 4
-            let dotColor: NSColor = index == peakIndex && values[index] > 0 ? .systemPink : .systemOrange
+            let dotColor: NSColor = index == peakIndex && values[index] > 0 ? MolvyBrand.accentDeep : MolvyBrand.accent
             dotColor.setFill()
             NSBezierPath(ovalIn: NSRect(x: point.x - dotRadius,
                                         y: point.y - dotRadius,
@@ -11681,22 +11687,22 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let metricCards = [
             UsageMetricCard(symbolName: "textformat",
-                            tint: .systemPink,
+                            tint: MolvyBrand.accentText,
                             title: "СИМВОЛЫ",
                             value: formattedUsageInteger(snapshot.totalCharacters),
                             detail: "в готовом тексте"),
             UsageMetricCard(symbolName: "waveform",
-                            tint: .systemBlue,
+                            tint: MolvyBrand.accentText,
                             title: "ДИКТОВКИ",
                             value: formattedUsageInteger(snapshot.totalDictations),
                             detail: "завершённые записи"),
             UsageMetricCard(symbolName: "mic.fill",
-                            tint: .systemOrange,
+                            tint: MolvyBrand.accentText,
                             title: "ВРЕМЯ РЕЧИ",
                             value: formattedUsageDuration(snapshot.totalAudioSeconds),
                             detail: "суммарно"),
             UsageMetricCard(symbolName: "bolt.fill",
-                            tint: .systemGreen,
+                            tint: MolvyBrand.accentText,
                             title: "ТРАНСКРИПЦИЯ",
                             value: formattedUsageSeconds(snapshot.averageASRSeconds),
                             detail: "в среднем"),
@@ -11770,7 +11776,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                    accessibilityDescription: "Эффективность")?
             .withSymbolConfiguration(.init(pointSize: 15, weight: .semibold))
         footerIcon.image?.isTemplate = true
-        footerIcon.contentTintColor = .systemGreen
+        footerIcon.contentTintColor = MolvyBrand.success
         footerIcon.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(footerIcon)
 
@@ -12729,9 +12735,9 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func setupStatusColor(_ status: String) -> NSColor {
         switch status {
         case "Granted", "Ready", "Detected", "Set":
-            return .systemGreen
+            return MolvyBrand.success
         case "Missing", "Needs retry", "Required":
-            return .systemOrange
+            return MolvyBrand.warning
         default:
             return .secondaryLabelColor
         }
