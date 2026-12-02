@@ -549,6 +549,15 @@ enum SpeechModelProfile: String, CaseIterable {
         }
     }
 
+    func localizedDownloadSize(language: InterfaceLanguage) -> String {
+        switch self {
+        case .multilingualV3, .englishUnified:
+            return localizedText("около 500–700 МБ", "about 500–700 MB", language: language)
+        case .whisperLargeV3Turbo:
+            return localizedText("около 1,7 ГБ", "about 1.7 GB", language: language)
+        }
+    }
+
     var downloadSizeText: String {
         switch self {
         case .multilingualV3, .englishUnified:
@@ -3052,6 +3061,12 @@ final class Settings: @unchecked Sendable {
     }
 
     private static let keyHistoryRetentionDays = "history_retention_days"
+    private static let keyOnboardingCompleted = "onboarding_completed_v1"
+
+    var onboardingCompleted: Bool {
+        get { defaults.bool(forKey: Self.keyOnboardingCompleted) }
+        set { defaults.set(newValue, forKey: Self.keyOnboardingCompleted) }
+    }
     private static let keyHistoryFileToken = "history_file_token"
 
     /// History older than this is dropped (0 = kept until the entry limit).

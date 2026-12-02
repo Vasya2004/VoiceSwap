@@ -25,6 +25,8 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
     var settingsPane: ControlPanelSettingsPane?
     var historyQuery = ""
     var lastTimerRefreshAt: TimeInterval = 0
+    var onboardingStartedAt: Date?
+    weak var onboardingTrialField: NSTextField?
     /// Entries the agent was asked to delete; hidden until the history file catches up.
     var pendingDeletedHistoryIDs = Set<UUID>()
     weak var historyListStack: NSStackView?

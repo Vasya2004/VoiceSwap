@@ -45,6 +45,7 @@ extension MolvyControlPanelApp {
                 String(entries.count),
                 entries.map(\.id.uuidString).joined().hashValue.description,
                 String(settings.transcriptCorrections.count),
+                settings.onboardingCompleted ? "o1" : "o0",
                 String(today?.characterCount ?? 0),
                 todayKey,
                 settings.dictationLanguage.rawValue,
@@ -197,7 +198,7 @@ extension MolvyControlPanelApp {
     func makeHubContent() -> NSView {
         let column = uiColumn(spacing: 24, insets: NSEdgeInsets(top: 44, left: 36, bottom: 32, right: 36))
         switch hubSection {
-        case .home: homeViews().forEach { column.addFullWidth($0) }
+        case .home: (shouldShowOnboarding ? onboardingViews() : homeViews()).forEach { column.addFullWidth($0) }
         case .history: historyViews().forEach { column.addFullWidth($0) }
         case .dictionary: dictionaryViews().forEach { column.addFullWidth($0) }
         case .stats: statsViews().forEach { column.addFullWidth($0) }
