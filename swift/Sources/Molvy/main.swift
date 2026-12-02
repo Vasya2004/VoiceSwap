@@ -1469,7 +1469,7 @@ func refuseHostileRegistryEnvironmentAndExit() {
     log("refusing to start: registry override env var(s) set: \(names)")
     let alert = NSAlert()
     alert.alertStyle = .critical
-    alert.messageText = "Molvy refused to start"
+    alert.messageText = L("Molvy не запустился", "Molvy refused to start")
     alert.informativeText = """
         These environment variable(s) are set in Molvy's process: \(names).
 
@@ -1477,7 +1477,7 @@ func refuseHostileRegistryEnvironmentAndExit() {
 
         Check ~/Library/LaunchAgents/, your shell rc files, and any parent process. Once the variables are gone, launch Molvy again.
         """
-    alert.addButton(withTitle: "Quit")
+    alert.addButton(withTitle: L("Выйти", "Quit"))
     alert.runModal()
     exit(EXIT_FAILURE)
 }
@@ -3579,6 +3579,15 @@ enum Permission: String, CaseIterable, Equatable {
     case microphone = "Microphone"
     case accessibility = "Accessibility"
     case inputMonitoring = "Input Monitoring"
+
+    /// The name System Settings uses in the current interface language.
+    var localizedName: String {
+        switch self {
+        case .microphone: return L("Микрофон", "Microphone")
+        case .accessibility: return L("Универсальный доступ", "Accessibility")
+        case .inputMonitoring: return L("Мониторинг ввода", "Input Monitoring")
+        }
+    }
 }
 
 enum ReadinessTransition: Equatable {
@@ -3665,17 +3674,17 @@ enum StartupFailureStage {
 
     var statusTitle: String {
         switch self {
-        case .speechModel: return "Speech model failed to load"
-        case .audioInput: return "Audio input failed to start"
-        case .hotkeyListener: return "Hotkey listener failed to start"
+        case .speechModel: return L("Модель речи не загрузилась", "Speech model failed to load")
+        case .audioInput: return L("Микрофон не запустился", "Audio input failed to start")
+        case .hotkeyListener: return L("Перехват клавиш не запустился", "Hotkey listener failed to start")
         }
     }
 
     var retryTitle: String {
         switch self {
-        case .speechModel: return "Retry Loading Speech Model"
-        case .audioInput: return "Retry Audio Startup"
-        case .hotkeyListener: return "Retry Hotkey Startup"
+        case .speechModel: return L("Загрузить модель ещё раз", "Retry Loading Speech Model")
+        case .audioInput: return L("Запустить микрофон ещё раз", "Retry Audio Startup")
+        case .hotkeyListener: return L("Запустить перехват ещё раз", "Retry Hotkey Startup")
         }
     }
 }
@@ -8549,12 +8558,6 @@ final class DictationSpeechTimeChartView: NSView {
 
 @MainActor
 final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
-    private struct CachedInsertionTarget {
-        let target: FocusedInsertionTargetFrame
-        let windowFrame: NSRect?
-        let cachedAt: TimeInterval
-    }
-
     private struct LastExternalClick {
         let applicationPID: pid_t
         let point: NSPoint
@@ -8572,7 +8575,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     private let audio = AudioCapture()
     private let hotkey = HotkeyListener()
     private let asr = TranscriptionWorker()
-    private let insertionTargetTracker = FocusedInsertionTargetTracker()
     private let settings = Settings.shared
 
     private var session = DictationSession()
@@ -8661,7 +8663,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     private var recordingHUDTargetQueryInFlight = false
     private var recordingHUDTargetSessionToken = 0
     private var recordingHUDWaitingForInitialTarget = false
-    private var insertionTargetCache: [pid_t: CachedInsertionTarget] = [:]
     private var globalMouseDownMonitor: Any?
     private var lastExternalClick: LastExternalClick?
     private var errorFlashWorkItem: DispatchWorkItem?
@@ -8838,7 +8839,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
 
         isReady = true
         defer { refreshIdleRecordingHUD() }
-        startupStatusTitle = "Ready"
+        startupStatusTitle = L("Готово", "Ready")
         startupFailure = nil
         clearSpeechModelStartupProgress()
         stopPermissionReadinessMonitor()
@@ -8998,6 +8999,30 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
                            selector: #selector(externalHistoryDeleteRequested(_:)),
                            name: HISTORY_DELETE_NOTIFICATION,
                            object: nil)
+        center.addObserver(self,
+                           selector: #selector(externalAgentCommand(_:)),
+                           name: AGENT_COMMAND_NOTIFICATION,
+                           object: nil)
+    }
+
+    /// Actions the Molvy window asks for. Each opens the agent's own UI (save panel,
+    /// confirmation), so a stray notification cannot do anything silently.
+    @objc private func externalAgentCommand(_ notification: Notification) {
+        guard !isTerminating,
+              let raw = notification.object as? String,
+              let command = AgentCommand(rawValue: raw) else { return }
+        log("control panel command: \(command.rawValue)")
+        let item = NSMenuItem()
+        switch command {
+        case .saveDiagnostics: saveDiagnosticsClicked(item)
+        case .copyDiagnostics: copyDiagnosticsClicked(item)
+        case .resetSpeechModelCache: resetSpeechModelCacheClicked(item)
+        case .importCorrections: importCorrectionsClicked(item)
+        case .exportCorrections: exportCorrectionsClicked(item)
+        case .setUpCorrectionsSync: setUpCorrectionsSyncClicked(item)
+        case .stopCorrectionsSync: stopSyncingCorrectionsClicked(item)
+        case .transcribeAudioFiles: transcribeAudioFilesFromHistoryOverlayClicked(item)
+        }
     }
 
     /// The control panel asks; the agent is the only process that writes history while it runs.
@@ -9028,6 +9053,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         center.removeObserver(self, name: HOTKEY_CAPTURE_END_NOTIFICATION, object: nil)
         center.removeObserver(self, name: SETTINGS_CHANGED_NOTIFICATION, object: nil)
         center.removeObserver(self, name: HISTORY_DELETE_NOTIFICATION, object: nil)
+        center.removeObserver(self, name: AGENT_COMMAND_NOTIFICATION, object: nil)
     }
 
     @objc private func externalSettingsDidChange(_ notification: Notification) {
@@ -9060,7 +9086,11 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         refreshIdleRecordingHUD()
         // The control panel can delete history entries; keep the in-memory copy in sync.
         let storedHistory = settings.recentTranscriptEntries
-        if storedHistory != history {
+        if settings.recentTranscriptLimit == .off, !history.isEmpty {
+            history.removeAll()
+            persistHistory()
+            log("history turned off in settings; saved dictations deleted")
+        } else if storedHistory != history {
             history = storedHistory
             // Rewrite so entries past a shortened retention leave the disk, not just the view.
             persistHistory()
@@ -9096,7 +9126,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         isSpeechModelReady = false
         isReady = false
         startupFailure = nil
-        startupStatusTitle = "Switching to \(next.shortName)…"
+        startupStatusTitle = L("Переключаюсь на \(next.shortName)…", "Switching to \(next.shortName)…")
         clearSpeechModelStartupProgress()
         setMenuBarState(.loading)
         rebuildMenu()
@@ -9297,7 +9327,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
                 setStartupPhase("audio", title: "Starting audio input…")
 
                 try await startAudioInputWithRetries(reason: reason,
-                                                     initialStatusTitle: "Starting audio input…")
+                                                     initialStatusTitle: L("Запускаю микрофон…", "Starting audio input…"))
                 guard !Task.isCancelled, !isTerminating else { return }
 
                 isCoreRuntimeReady = true
@@ -9316,7 +9346,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         guard !pendingURLs.isEmpty else { return }
 
         settings.refreshFromDisk()
-        startupStatusTitle = "Recovering interrupted dictation…"
+        startupStatusTitle = L("Восстанавливаю прерванную диктовку…", "Recovering interrupted dictation…")
         rebuildMenu()
         log("pending dictation recovery: \(pendingURLs.count) recording(s) found")
 
@@ -9390,7 +9420,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         didLogDeferredWakeRecovery = false
         startupFailure = nil
         clearSpeechModelStartupProgress()
-        startupStatusTitle = "Checking local speech model…"
+        startupStatusTitle = L("Проверяю модель речи…", "Checking local speech model…")
         speechModelDownloadPhase = "checking"
         speechModelDownloadProgressUpdatedAt = Date().timeIntervalSince1970
 
@@ -9461,7 +9491,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             isRecording = false
             isBusy = false
             startupFailure = nil
-            startupStatusTitle = "Falling back to \(fallback.shortName)…"
+            startupStatusTitle = L("Возвращаюсь к \(fallback.shortName)…", "Falling back to \(fallback.shortName)…")
             clearSpeechModelStartupProgress()
             setMenuBarState(.loading)
             log("ASR: \(failedProfile.shortName) failed to load during switch; falling back to \(fallback.shortName): \(startupFailureLogDetail(stage: stage, error: error))")
@@ -9612,7 +9642,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         stopAudioEngineImmediately()
 
         startupFailure = nil
-        startupStatusTitle = "Waiting for system wake…"
+        startupStatusTitle = L("Жду пробуждения Mac…", "Waiting for system wake…")
         setMenuBarState(isBusy ? .busy : .loading)
         log("system sleep: audio runtime paused")
         rebuildMenu()
@@ -9659,7 +9689,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         pendingAudioRouteRefresh = false
         isRestartingAudioInput = true
         startupFailure = nil
-        startupStatusTitle = "Restarting audio input…"
+        startupStatusTitle = L("Перезапускаю микрофон…", "Restarting audio input…")
         hotkey.onPress = nil
         hotkey.onRelease = nil
         hotkey.onReleaseAlternate = nil
@@ -9679,10 +9709,10 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             defer { isRestartingAudioInput = false }
             do {
                 try await startAudioInputWithRetries(reason: reason,
-                                                     initialStatusTitle: "Restarting audio input…")
+                                                     initialStatusTitle: L("Перезапускаю микрофон…", "Restarting audio input…"))
                 guard !isTerminating else { return }
                 isCoreRuntimeReady = true
-                startupStatusTitle = "Finishing setup…"
+                startupStatusTitle = L("Заканчиваю настройку…", "Finishing setup…")
                 completeReadinessIfPossible(reason: reason)
             } catch {
                 guard !isTerminating else { return }
@@ -10284,103 +10314,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         )
     }
 
-    private func handleRecordingHUDTargetResult(_ result: FocusedInsertionTargetQueryResult,
-                                                isInitial: Bool) {
-        if let focusedWindowFrame = result.focusedWindowFrame {
-            recordingHUDFallbackWindowFrame = focusedWindowFrame
-        }
-
-        let liveTarget = result.target.flatMap {
-            shouldUseRecordingHUDInsertionTarget($0) ? $0 : nil
-        }
-        let observedTarget = liveTarget ?? cachedInsertionTarget(for: result)
-        let decision = recordingHUDTargetStabilizer.observe(observedTarget)
-        switch decision {
-        case .none:
-            break
-        case .update(let target):
-            applyRecordingHUDTarget(target,
-                                    queryResult: result,
-                                    animateSwitch: false,
-                                    updateCache: liveTarget != nil)
-        case .switchTarget(let target):
-            applyRecordingHUDTarget(target,
-                                    queryResult: result,
-                                    animateSwitch: recordingHUDPanel?.isVisible == true,
-                                    updateCache: liveTarget != nil)
-        }
-
-        if isInitial {
-            recordingHUDWaitingForInitialTarget = false
-            if let liveTarget {
-                log("text insertion target captured at recording start: \(liveTarget.resolutionKind), frontmost: \(result.applicationName) (\(result.bundleIdentifier)); \(result.diagnostic)")
-            } else if observedTarget != nil {
-                log("text insertion target restored from recent cache, frontmost: \(result.applicationName) (\(result.bundleIdentifier)); \(result.diagnostic)")
-            } else {
-                log("text insertion target unavailable at recording start, frontmost: \(result.applicationName) (\(result.bundleIdentifier)); \(result.diagnostic)")
-            }
-            if settings.showRecordingWaveform {
-                showRecordingHUD(mode: .recording, level: recordingVisualLevel)
-            }
-        } else if liveTarget != nil,
-                  case .switchTarget(let target) = decision {
-            log("text insertion target switched during recording: \(target.resolutionKind), frontmost: \(result.applicationName) (\(result.bundleIdentifier))")
-        }
-    }
-
-    private func applyRecordingHUDTarget(_ target: FocusedInsertionTargetFrame,
-                                         queryResult: FocusedInsertionTargetQueryResult,
-                                         animateSwitch: Bool,
-                                         updateCache: Bool) {
-        let previousTargetFrame = recordingHUDInsertionTargetVisualFrame
-            ?? recordingHUDInsertionTargetFrame
-        recordingHUDInsertionTargetFrame = target.frame
-        recordingHUDInsertionTargetVisualFrame = target.visualFrame
-        if updateCache {
-            insertionTargetCache[target.identity.applicationPID] = CachedInsertionTarget(
-                target: target,
-                windowFrame: queryResult.focusedWindowFrame,
-                cachedAt: ProcessInfo.processInfo.systemUptime
-            )
-        }
-        if animateSwitch {
-            animateRecordingHUDRetargetIfNeeded(from: previousTargetFrame,
-                                                to: target.visualFrame)
-        }
-    }
-
-    private func cachedInsertionTarget(for result: FocusedInsertionTargetQueryResult) -> FocusedInsertionTargetFrame? {
-        guard let cached = insertionTargetCache[result.applicationPID],
-              ProcessInfo.processInfo.systemUptime - cached.cachedAt <= RECORDING_HUD_TARGET_CACHE_MAX_AGE else {
-            insertionTargetCache[result.applicationPID] = nil
-            return nil
-        }
-        if result.focusedWindowToken != 0,
-           cached.target.identity.windowToken != 0,
-           result.focusedWindowToken != cached.target.identity.windowToken {
-            return nil
-        }
-
-        var frame = cached.target.frame
-        var visualFrame = cached.target.visualFrame
-        if let oldWindow = cached.windowFrame,
-           let newWindow = result.focusedWindowFrame {
-            let dx = newWindow.minX - oldWindow.minX
-            let dy = newWindow.minY - oldWindow.minY
-            frame = frame.offsetBy(dx: dx, dy: dy)
-            visualFrame = visualFrame.offsetBy(dx: dx, dy: dy)
-            guard newWindow.insetBy(dx: -80, dy: -80).intersects(visualFrame) else {
-                return nil
-            }
-        }
-        return FocusedInsertionTargetFrame(
-            frame: frame,
-            visualFrame: visualFrame,
-            resolutionKind: "\(cached.target.resolutionKind) cache",
-            identity: cached.target.identity
-        )
-    }
-
     private func stopRecordingHUDTargetTracking(clearTarget: Bool) {
         recordingHUDTargetSessionToken &+= 1
         recordingHUDTargetQueryInFlight = false
@@ -10389,33 +10322,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             recordingHUDTargetStabilizer.reset(initialApplicationPID: nil)
             recordingHUDFallbackWindowFrame = nil
         }
-    }
-
-    private func shouldUseRecordingHUDInsertionTarget(_ target: FocusedInsertionTargetFrame) -> Bool {
-        let frame = target.visualFrame
-        guard frame.minX.isFinite,
-              frame.minY.isFinite,
-              frame.width.isFinite,
-              frame.height.isFinite,
-              frame.width > 0,
-              frame.height > 0 else {
-            return false
-        }
-
-        let visible = screenFor(point: NSPoint(x: frame.midX, y: frame.midY)).visibleFrame
-        if frame.width > visible.width * 0.92,
-           frame.height > visible.height * 0.55 {
-            return false
-        }
-        if frame.height > visible.height * 0.82 {
-            return false
-        }
-        return true
-    }
-
-    private func animateRecordingHUDRetargetIfNeeded(from previousTargetFrame: NSRect?,
-                                                     to newTargetFrame: NSRect) {
-        // The HUD stays above the Dock instead of following the insertion point.
     }
 
     private func screenForRecordingHUD() -> NSScreen {
@@ -11243,14 +11149,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         if rebuildMenuAfterPersisting {
             rebuildMenu()
         }
-    }
-
-    private func applyRecentTranscriptLimit() {
-        guard settings.recentTranscriptLimit == .off, !history.isEmpty else { return }
-        let removed = history.count
-        history.removeAll()
-        persistHistory()
-        log("recent transcript history disabled and cleared (\(removed) entries)")
     }
 
     /// 60-char preview with ellipsis. Newlines collapsed so a multi-
@@ -12230,10 +12128,10 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     private func confirmStopDictation() -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Stop Molvy?"
-        alert.informativeText = "The \(hotkey.hotkey.name) dictation shortcut will stop until you open Molvy again. Use Close to hide windows while keeping dictation running."
-        alert.addButton(withTitle: "Keep Running")
-        alert.addButton(withTitle: "Stop Dictation")
+        alert.messageText = L("Остановить Molvy?", "Stop Molvy?")
+        alert.informativeText = L("Сочетание \(hotkey.hotkey.name) перестанет работать, пока вы снова не откроете Molvy. Чтобы просто скрыть окна, закройте их — диктовка продолжит работать.", "The \(hotkey.hotkey.name) dictation shortcut will stop until you open Molvy again. Use Close to hide windows while keeping dictation running.")
+        alert.addButton(withTitle: L("Продолжить работу", "Keep Running"))
+        alert.addButton(withTitle: L("Остановить диктовку", "Stop Dictation"))
         return alert.runModal() == .alertSecondButtonReturn
     }
 
@@ -12277,9 +12175,9 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         showAppForModal()
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Diagnostics couldn't be saved"
+        alert.messageText = L("Не удалось сохранить диагностику", "Diagnostics couldn't be saved")
         alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: L("ОК", "OK"))
         alert.runModal()
     }
 
@@ -12394,7 +12292,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         menu.addItem(.separator())
 
         if isRecording {
-            let cancel = NSMenuItem(title: "Cancel Recording",
+            let cancel = NSMenuItem(title: L("Отменить запись", "Cancel Recording"),
                                     action: #selector(cancelRecordingClicked(_:)),
                                     keyEquivalent: "")
             cancel.target = self
@@ -12431,7 +12329,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         // hide transcript preview text inside the submenu so the menu
         // stays stable even after long dictations.
         if let newest = visibleHistory.first {
-            let inline = NSMenuItem(title: "Copy Last Transcript",
+            let inline = NSMenuItem(title: L("Скопировать последнюю диктовку", "Copy Last Transcript"),
                                     action: #selector(historyClicked(_:)),
                                     keyEquivalent: "")
             inline.target = self
@@ -12444,9 +12342,34 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             menu.addItem(.separator())
         }
 
-        // Settings submenu.
-        menu.addItem(buildSettingsItem())
-        menu.addItem(buildSupportItem())
+        // Settings live in the Molvy window; the menu keeps quick switches only.
+        let open = NSMenuItem(title: L("Открыть Molvy…", "Open Molvy…"),
+                              action: #selector(openMolvyClicked(_:)),
+                              keyEquivalent: ",")
+        open.target = self
+        menu.addItem(open)
+        menu.addItem(buildDictationLanguageSettingsItem())
+        menu.addItem(buildInputDeviceItem())
+        let transcribe = NSMenuItem(title: L("Распознать аудиофайлы…", "Transcribe Audio Files…"),
+                                    action: #selector(transcribeAudioFilesFromHistoryOverlayClicked(_:)),
+                                    keyEquivalent: "")
+        transcribe.target = self
+        transcribe.isEnabled = isReady && !isRecording && !isBusy
+        menu.addItem(transcribe)
+        menu.addItem(.separator())
+
+        let checkUpdates = NSMenuItem(title: isCheckingForUpdates ? L("Проверка обновлений…", "Checking for Updates…")
+                                                                  : L("Проверить обновления…", "Check for Updates…"),
+                                      action: #selector(checkForUpdatesClicked(_:)),
+                                      keyEquivalent: "")
+        checkUpdates.target = self
+        checkUpdates.isEnabled = !isCheckingForUpdates && !isTerminating
+        menu.addItem(checkUpdates)
+        let about = NSMenuItem(title: L("О Molvy", "About Molvy"),
+                               action: #selector(showAboutClicked(_:)),
+                               keyEquivalent: "")
+        about.target = self
+        menu.addItem(about)
         menu.addItem(.separator())
 
         // Route through our own selector rather than `NSApp.terminate(_:)`
@@ -12456,7 +12379,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         // in the menu that gets such an indicator — every other row
         // sits flush against the left edge. The wrapper produces the
         // identical behaviour with no auto-glyph.
-        let quit = NSMenuItem(title: "Quit Molvy",
+        let quit = NSMenuItem(title: L("Выйти из Molvy", "Quit Molvy"),
                               action: #selector(quitClicked(_:)),
                               keyEquivalent: "q")
         quit.target = self
@@ -12465,7 +12388,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     }
 
     private func buildRecentTranscriptsItem() -> NSMenuItem {
-        let parent = NSMenuItem(title: "Recent Transcripts", action: nil, keyEquivalent: "")
+        let parent = NSMenuItem(title: L("Последние диктовки", "Recent Transcripts"), action: nil, keyEquivalent: "")
         let sub = NSMenu()
         sub.autoenablesItems = false
 
@@ -12481,70 +12404,11 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
 
         sub.addItem(.separator())
 
-        let clear = NSMenuItem(title: "Clear Recent Transcripts",
+        let clear = NSMenuItem(title: L("Очистить историю", "Clear Recent Transcripts"),
                                action: #selector(clearHistoryClicked(_:)),
                                keyEquivalent: "")
         clear.target = self
         sub.addItem(clear)
-
-        parent.submenu = sub
-        return parent
-    }
-
-    private func buildSupportItem() -> NSMenuItem {
-        let parent = NSMenuItem(title: "Support", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        sub.autoenablesItems = false
-
-        let setup = NSMenuItem(title: "Setup Checklist…",
-                               action: #selector(showSetupChecklistClicked(_:)),
-                               keyEquivalent: "")
-        setup.target = self
-        sub.addItem(setup)
-
-        sub.addItem(.separator())
-
-        let checkUpdates = NSMenuItem(title: isCheckingForUpdates ? "Checking for Updates…" : "Check for Updates…",
-                                      action: #selector(checkForUpdatesClicked(_:)),
-                                      keyEquivalent: "")
-        checkUpdates.target = self
-        checkUpdates.isEnabled = !isCheckingForUpdates && !isTerminating
-        sub.addItem(checkUpdates)
-
-        sub.addItem(.separator())
-
-        let about = NSMenuItem(title: "About Molvy",
-                               action: #selector(showAboutClicked(_:)),
-                               keyEquivalent: "")
-        about.target = self
-        sub.addItem(about)
-
-        sub.addItem(.separator())
-
-        let diagnostics = NSMenuItem(title: "Copy Diagnostics",
-                                     action: #selector(copyDiagnosticsClicked(_:)),
-                                     keyEquivalent: "")
-        diagnostics.target = self
-        sub.addItem(diagnostics)
-
-        let saveDiagnostics = NSMenuItem(title: "Save Diagnostics…",
-                                         action: #selector(saveDiagnosticsClicked(_:)),
-                                         keyEquivalent: "")
-        saveDiagnostics.target = self
-        sub.addItem(saveDiagnostics)
-
-        let resetModel = NSMenuItem(title: isResettingSpeechModelCache ? "Resetting Speech Model Cache…" : "Reset Speech Model Cache…",
-                                    action: #selector(resetSpeechModelCacheClicked(_:)),
-                                    keyEquivalent: "")
-        resetModel.target = self
-        resetModel.isEnabled = !isRecording
-            && !isBusy
-            && !isTerminating
-            && startupTask == nil
-            && !isResettingSpeechModelCache
-            && !isSwitchingSpeechModel
-        resetModel.toolTip = "Delete the speech model cache and download a fresh verified copy."
-        sub.addItem(resetModel)
 
         parent.submenu = sub
         return parent
@@ -12583,15 +12447,16 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
 
     private func menuStatusTitle() -> String {
         if isRecording {
-            return "Recording..."
+            return L("Идёт запись…", "Recording…")
         }
         if isBusy {
-            return "Transcribing..."
+            return L("Распознаю…", "Transcribing…")
         }
         if isReady {
             let hk = hotkey.hotkey.name
-            let verb = settings.triggerMode == .hold ? "Hold" : "Press"
-            return "\(verb) \(hk) to dictate"
+            return settings.triggerMode == .hold
+                ? L("Удерживайте \(hk), чтобы диктовать", "Hold \(hk) to dictate")
+                : L("Нажмите \(hk), чтобы диктовать", "Press \(hk) to dictate")
         }
         if let failure = startupFailure {
             return failure.statusTitle
@@ -12600,12 +12465,16 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             return startupStatusTitle
         }
         if !missingPermissions().isEmpty {
-            return "Grant permissions to finish setup"
+            return L("Выдайте разрешения, чтобы закончить настройку", "Grant permissions to finish setup")
         }
         if isCoreRuntimeReady {
-            return "Starting hotkey listener…"
+            return L("Запускаю перехват клавиш…", "Starting hotkey listener…")
         }
-        return "Molvy is not ready"
+        return L("Molvy не готов", "Molvy is not ready")
+    }
+
+    @objc private func openMolvyClicked(_ sender: Any) {
+        openControlPanelFromAgent()
     }
 
     private func diagnosticsText() -> String {
@@ -13079,10 +12948,11 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     private func buildPermissionItem(_ p: Permission) -> NSMenuItem {
         let clicks = permClickCount[p] ?? 0
         let title: String
+        let name = p.localizedName
         if clicks >= 1 {
-            title = "⚠ Open \(p.rawValue) settings…"
+            title = L("⚠ Открыть настройки: \(name)…", "⚠ Open \(name) settings…")
         } else {
-            title = "⚠ Grant \(p.rawValue) permission…"
+            title = L("⚠ Выдать разрешение: \(name)…", "⚠ Grant \(name) permission…")
         }
         let item = NSMenuItem(title: title,
                               action: #selector(grantPermissionClicked(_:)),
@@ -13122,186 +12992,12 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
 
     // MARK: - Settings submenu
 
-    private func buildSettingsItem() -> NSMenuItem {
-        let parent = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        sub.autoenablesItems = false
-
-        sub.addItem(buildDictationSettingsItem())
-        sub.addItem(buildTextSettingsItem())
-        sub.addItem(buildBehaviorSettingsItem())
-
-        parent.submenu = sub
-        return parent
-    }
-
-    private func buildDictationSettingsItem() -> NSMenuItem {
-        let parent = NSMenuItem(title: "Dictation", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        sub.autoenablesItems = false
-
-        sub.addItem(buildHotkeySettingsItem())
-        sub.addItem(buildTriggerSettingsItem())
-        sub.addItem(buildDictationLanguageSettingsItem())
-        sub.addItem(buildInputDeviceItem())
-
-        parent.submenu = sub
-        return parent
-    }
-
-    private func buildTextSettingsItem() -> NSMenuItem {
-        let parent = NSMenuItem(title: "Text", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        sub.autoenablesItems = false
-
-        sub.addItem(buildPasteSuffixSettingsItem())
-        sub.addItem(buildRecentTranscriptLimitSettingsItem())
-        sub.addItem(buildCorrectionsItem())
-
-        let filler = NSMenuItem(title: "Remove filler words (um, uh, ah, er, hmm)",
-                                action: #selector(toggleRemoveFillerWords(_:)),
-                                keyEquivalent: "")
-        filler.target = self
-        filler.state = settings.removeFillerWords ? .on : .off
-        sub.addItem(filler)
-
-        parent.submenu = sub
-        return parent
-    }
-
-    private func buildBehaviorSettingsItem() -> NSMenuItem {
-        let parent = NSMenuItem(title: "Behavior", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        sub.autoenablesItems = false
-
-        let waveform = NSMenuItem(title: "Show recording waveform",
-                                  action: #selector(toggleRecordingWaveform(_:)),
-                                  keyEquivalent: "")
-        waveform.target = self
-        waveform.state = settings.showRecordingWaveform ? .on : .off
-        sub.addItem(waveform)
-
-        let mute = NSMenuItem(title: "Mute system audio while recording",
-                              action: #selector(toggleMute(_:)),
-                              keyEquivalent: "")
-        mute.target = self
-        mute.state = settings.muteWhileRecording ? .on : .off
-        sub.addItem(mute)
-
-        let sounds = NSMenuItem(title: "Play feedback sounds",
-                                action: #selector(toggleFeedbackSounds(_:)),
-                                keyEquivalent: "")
-        sounds.target = self
-        sounds.state = settings.playFeedbackSounds ? .on : .off
-        sub.addItem(sounds)
-
-        let automaticUpdates = NSMenuItem(title: "Automatically check for updates",
-                                          action: #selector(toggleCheckForUpdates(_:)),
-                                          keyEquivalent: "")
-        automaticUpdates.target = self
-        automaticUpdates.state = settings.checkForUpdates ? .on : .off
-        automaticUpdates.toolTip = "Periodically checks GitHub for a newer release and only notifies you."
-        sub.addItem(automaticUpdates)
-
-        let launchAtLogin = NSMenuItem(title: "Launch at Login",
-                                       action: #selector(toggleLaunchAtLogin(_:)),
-                                       keyEquivalent: "")
-        launchAtLogin.target = self
-        switch SMAppService.mainApp.status {
-        case .enabled:
-            launchAtLogin.state = .on
-        case .requiresApproval:
-            launchAtLogin.state = .mixed
-            launchAtLogin.toolTip = "Approve Molvy in System Settings → General → Login Items."
-        default:
-            launchAtLogin.state = .off
-        }
-        sub.addItem(launchAtLogin)
-
-        let dock = NSMenuItem(title: "Show Molvy in Dock",
-                              action: #selector(toggleDock(_:)),
-                              keyEquivalent: "")
-        dock.target = self
-        dock.state = settings.showInDock ? .on : .off
-        sub.addItem(dock)
-
-        parent.submenu = sub
-        return parent
-    }
-
-    private func buildHotkeySettingsItem() -> NSMenuItem {
-        let hkParent = NSMenuItem(title: "Hotkey", action: nil, keyEquivalent: "")
-        let hkSub = NSMenu()
-        hkSub.autoenablesItems = false
-        let current = hotkey.hotkey
-
-        if !HOTKEY_CHOICES.contains(current) {
-            let currentItem = NSMenuItem(title: current.name,
-                                         action: nil,
-                                         keyEquivalent: "")
-            currentItem.state = .on
-            currentItem.toolTip = "Recorded custom hotkey"
-            hkSub.addItem(currentItem)
-            hkSub.addItem(.separator())
-        }
-
-        for choice in HOTKEY_CHOICES {
-            let item = NSMenuItem(title: choice.name,
-                                  action: #selector(selectHotkey(_:)),
-                                  keyEquivalent: "")
-            item.target = self
-            item.state = (choice == current) ? .on : .off
-            item.representedObject = Int(choice.keycode)
-            hkSub.addItem(item)
-        }
-
-        hkSub.addItem(.separator())
-
-        let record = NSMenuItem(title: "Record Hotkey…",
-                                action: #selector(recordHotkeyClicked(_:)),
-                                keyEquivalent: "")
-        record.target = self
-        record.isEnabled = !isRecording && !isBusy && !isTerminating
-        hkSub.addItem(record)
-
-        let reset = NSMenuItem(title: "Reset Hotkey to Default",
-                               action: #selector(resetHotkeyClicked(_:)),
-                               keyEquivalent: "")
-        reset.target = self
-        reset.isEnabled = current != hotkeyChoice(forKeycode: DEFAULT_HOTKEY_KEYCODE)
-            && !isRecording
-            && !isBusy
-            && !isTerminating
-        reset.toolTip = "Use Right Command for dictation."
-        hkSub.addItem(reset)
-
-        hkParent.submenu = hkSub
-        return hkParent
-    }
-
-    private func buildTriggerSettingsItem() -> NSMenuItem {
-        let tmParent = NSMenuItem(title: "Trigger", action: nil, keyEquivalent: "")
-        let tmSub = NSMenu()
-        tmSub.autoenablesItems = false
-        for mode in [TriggerMode.hold, .toggle] {
-            let item = NSMenuItem(title: TRIGGER_DISPLAY[mode] ?? mode.rawValue,
-                                  action: #selector(selectTriggerMode(_:)),
-                                  keyEquivalent: "")
-            item.target = self
-            item.state = (mode == settings.triggerMode) ? .on : .off
-            item.representedObject = mode.rawValue
-            tmSub.addItem(item)
-        }
-        tmParent.submenu = tmSub
-        return tmParent
-    }
-
     private func buildDictationLanguageSettingsItem() -> NSMenuItem {
-        let langParent = NSMenuItem(title: "Language Hint", action: nil, keyEquivalent: "")
+        let langParent = NSMenuItem(title: L("Язык речи", "Speech Language"), action: nil, keyEquivalent: "")
         let langSub = NSMenu()
         langSub.autoenablesItems = false
         for lang in DictationLanguage.allCases {
-            let item = NSMenuItem(title: DICTATION_LANGUAGE_DISPLAY[lang] ?? lang.rawValue,
+            let item = NSMenuItem(title: dictationLanguageDisplayName(lang, language: settings.interfaceLanguage),
                                   action: #selector(selectDictationLanguage(_:)),
                                   keyEquivalent: "")
             item.target = self
@@ -13319,47 +13015,13 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         return langParent
     }
 
-    private func buildPasteSuffixSettingsItem() -> NSMenuItem {
-        let pasteParent = NSMenuItem(title: "After Pasting", action: nil, keyEquivalent: "")
-        let pasteSub = NSMenu()
-        pasteSub.autoenablesItems = false
-        for suffix in [PasteSuffix.appendSpace, .none, .appendNewline] {
-            let item = NSMenuItem(title: PASTE_SUFFIX_DISPLAY[suffix] ?? suffix.rawValue,
-                                  action: #selector(selectPasteSuffix(_:)),
-                                  keyEquivalent: "")
-            item.target = self
-            item.state = (suffix == settings.pasteSuffix) ? .on : .off
-            item.representedObject = suffix.rawValue
-            pasteSub.addItem(item)
-        }
-        pasteParent.submenu = pasteSub
-        return pasteParent
-    }
-
-    private func buildRecentTranscriptLimitSettingsItem() -> NSMenuItem {
-        let recentParent = NSMenuItem(title: "Recent Transcripts", action: nil, keyEquivalent: "")
-        let recentSub = NSMenu()
-        recentSub.autoenablesItems = false
-        for limit in RecentTranscriptLimit.allCases {
-            let item = NSMenuItem(title: RECENT_TRANSCRIPT_LIMIT_DISPLAY[limit] ?? limit.rawValue,
-                                  action: #selector(selectRecentTranscriptLimit(_:)),
-                                  keyEquivalent: "")
-            item.target = self
-            item.state = (limit == settings.recentTranscriptLimit) ? .on : .off
-            item.representedObject = limit.rawValue
-            recentSub.addItem(item)
-        }
-        recentParent.submenu = recentSub
-        return recentParent
-    }
-
     private func buildInputDeviceItem() -> NSMenuItem {
         let devices = availableAudioInputDevices()
         let rawSavedPreference = settings.inputDevice.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedPreference = isDefaultAggregateAudioInputPreference(rawSavedPreference) ? "" : rawSavedPreference
         let selectedDevice = audioInputDevice(matching: savedPreference, in: devices)
         let canSwitch = !isRecording && !isBusy && !isTerminating
-        let parent = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
+        let parent = NSMenuItem(title: L("Микрофон", "Microphone"), action: nil, keyEquivalent: "")
         if !savedPreference.isEmpty && selectedDevice == nil {
             parent.toolTip = savedPreference
         }
@@ -13367,7 +13029,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         let sub = NSMenu()
         sub.autoenablesItems = false
 
-        let system = NSMenuItem(title: "System default",
+        let system = NSMenuItem(title: L("Как в системе", "System default"),
                                 action: #selector(selectInputDevice(_:)),
                                 keyEquivalent: "")
         system.target = self
@@ -13377,7 +13039,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         sub.addItem(system)
 
         if !savedPreference.isEmpty && selectedDevice == nil {
-            let unavailable = NSMenuItem(title: "Unavailable: \(savedPreference)",
+            let unavailable = NSMenuItem(title: L("Недоступен: \(savedPreference)", "Unavailable: \(savedPreference)"),
                                          action: nil,
                                          keyEquivalent: "")
             unavailable.isEnabled = false
@@ -13560,7 +13222,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             defer { isRestartingAudioInput = false }
             do {
                 try await startAudioInputWithRetries(reason: reason,
-                                                     initialStatusTitle: "Restarting audio input…")
+                                                     initialStatusTitle: L("Перезапускаю микрофон…", "Restarting audio input…"))
                 isCoreRuntimeReady = true
                 completeReadinessIfPossible(reason: reason)
             } catch {
@@ -13574,155 +13236,9 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         }
     }
 
-    private func buildCorrectionsItem() -> NSMenuItem {
-        let corrections = settings.transcriptCorrections
-        let title = corrections.isEmpty ? "Text Corrections" : "Text Corrections (\(corrections.count))"
-        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        sub.autoenablesItems = false
-
-        let add = NSMenuItem(title: "Add Correction…",
-                             action: #selector(addCorrectionClicked(_:)),
-                             keyEquivalent: "")
-        add.target = self
-        sub.addItem(add)
-
-        let addFromLast = NSMenuItem(title: "Add Correction from Last Transcript…",
-                                     action: #selector(addCorrectionFromLastTranscriptClicked(_:)),
-                                     keyEquivalent: "")
-        addFromLast.target = self
-        addFromLast.isEnabled = visibleHistory.first != nil
-        if let newest = visibleHistory.first {
-            addFromLast.toolTip = previewLine(for: newest.text)
-        }
-        sub.addItem(addFromLast)
-
-        sub.addItem(.separator())
-
-        let importItem = NSMenuItem(title: "Import Corrections…",
-                                    action: #selector(importCorrectionsClicked(_:)),
-                                    keyEquivalent: "")
-        importItem.target = self
-        sub.addItem(importItem)
-
-        let exportItem = NSMenuItem(title: "Export Corrections…",
-                                    action: #selector(exportCorrectionsClicked(_:)),
-                                    keyEquivalent: "")
-        exportItem.target = self
-        exportItem.isEnabled = !corrections.isEmpty
-        sub.addItem(exportItem)
-
-        let shareItem = NSMenuItem(title: "Share Corrections…",
-                                   action: #selector(shareCorrectionsClicked(_:)),
-                                   keyEquivalent: "")
-        shareItem.target = self
-        shareItem.isEnabled = !corrections.isEmpty
-        sub.addItem(shareItem)
-
-        sub.addItem(.separator())
-
-        if let syncURL = correctionSyncFileURL() {
-            let syncLabel = NSMenuItem(title: "Syncing: \(syncURL.lastPathComponent)",
-                                       action: nil,
-                                       keyEquivalent: "")
-            syncLabel.isEnabled = false
-            syncLabel.toolTip = syncURL.path
-            sub.addItem(syncLabel)
-
-            let syncNow = NSMenuItem(title: "Sync Now",
-                                     action: #selector(syncCorrectionsNowClicked(_:)),
-                                     keyEquivalent: "")
-            syncNow.target = self
-            sub.addItem(syncNow)
-
-            let stopSync = NSMenuItem(title: "Stop Syncing…",
-                                      action: #selector(stopSyncingCorrectionsClicked(_:)),
-                                      keyEquivalent: "")
-            stopSync.target = self
-            sub.addItem(stopSync)
-        } else {
-            let startSync = NSMenuItem(title: "Set Up Sync…",
-                                       action: #selector(setUpCorrectionsSyncClicked(_:)),
-                                       keyEquivalent: "")
-            startSync.target = self
-            sub.addItem(startSync)
-        }
-
-        sub.addItem(.separator())
-
-        if corrections.isEmpty {
-            let empty = NSMenuItem(title: "No corrections", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            sub.addItem(empty)
-            parent.submenu = sub
-            return parent
-        }
-
-        for (index, correction) in corrections.enumerated() {
-            let item = NSMenuItem(title: correctionMenuTitle(correction),
-                                  action: nil,
-                                  keyEquivalent: "")
-            let itemSub = NSMenu()
-            itemSub.autoenablesItems = false
-
-            let edit = NSMenuItem(title: "Edit…",
-                                  action: #selector(editCorrectionClicked(_:)),
-                                  keyEquivalent: "")
-            edit.target = self
-            edit.representedObject = index
-            itemSub.addItem(edit)
-
-            let delete = NSMenuItem(title: "Delete",
-                                    action: #selector(deleteCorrectionClicked(_:)),
-                                    keyEquivalent: "")
-            delete.target = self
-            delete.representedObject = index
-            itemSub.addItem(delete)
-
-            item.submenu = itemSub
-            sub.addItem(item)
-        }
-
-        sub.addItem(.separator())
-
-        let removeAll = NSMenuItem(title: "Remove All Corrections…",
-                                   action: #selector(removeAllCorrectionsClicked(_:)),
-                                   keyEquivalent: "")
-        removeAll.target = self
-        sub.addItem(removeAll)
-
-        parent.submenu = sub
-        return parent
-    }
-
-    private func correctionMenuTitle(_ correction: TranscriptCorrection) -> String {
-        "\(clippedCorrectionText(correction.source)) → \(clippedCorrectionText(correction.replacement))"
-    }
-
-    private func clippedCorrectionText(_ text: String) -> String {
-        let flat = text.replacingOccurrences(of: "\n", with: " ")
-        return flat.count > 32 ? String(flat.prefix(32)) + "…" : flat
-    }
-
     @objc private func addCorrectionClicked(_ sender: NSMenuItem) {
         guard let correction = showCorrectionEditor(existing: nil) else { return }
         saveCorrection(correction)
-    }
-
-    @objc private func addCorrectionFromLastTranscriptClicked(_ sender: NSMenuItem) {
-        guard let newest = visibleHistory.first else { return }
-        let prefill = correctionSourcePrefill(from: newest.text)
-        guard !prefill.isEmpty else { return }
-        guard let correction = showCorrectionEditor(existing: nil, prefillSource: prefill) else { return }
-        saveCorrection(correction)
-    }
-
-    @objc private func editCorrectionClicked(_ sender: NSMenuItem) {
-        guard let index = sender.representedObject as? Int else { return }
-        let corrections = settings.transcriptCorrections
-        guard corrections.indices.contains(index) else { return }
-        guard let correction = showCorrectionEditor(existing: corrections[index]) else { return }
-        saveCorrection(correction, replacing: index)
     }
 
     @objc private func deleteCorrectionClicked(_ sender: NSMenuItem) {
@@ -13731,19 +13247,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         guard corrections.indices.contains(index) else { return }
         corrections.remove(at: index)
         updateTranscriptCorrections(corrections)
-    }
-
-    @objc private func removeAllCorrectionsClicked(_ sender: NSMenuItem) {
-        guard !settings.transcriptCorrections.isEmpty else { return }
-        showAppForModal()
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Remove All Text Corrections?"
-        alert.informativeText = "This removes every saved text correction from this Mac."
-        alert.addButton(withTitle: "Remove All")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        updateTranscriptCorrections([])
     }
 
     @objc private func importCorrectionsClicked(_ sender: NSMenuItem) {
@@ -13779,47 +13282,18 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         }
     }
 
-    @objc private func shareCorrectionsClicked(_ sender: NSMenuItem) {
-        showAppForModal()
-        do {
-            cleanupPendingSharedCorrections(reason: "new share")
-
-            let folder = FileManager.default.temporaryDirectory
-                .appendingPathComponent("Molvy-\(UUID().uuidString)", isDirectory: true)
-            let url = folder.appendingPathComponent(CORRECTIONS_FILE_NAME)
-            try TranscriptCorrectionsTransfer.write(settings.transcriptCorrections, to: url)
-            pendingSharedCorrectionsURL = url
-
-            let picker = NSSharingServicePicker(items: [url])
-            let cleanupDelegate = CorrectionShareCleanupDelegate { [weak self] reason in
-                self?.cleanupPendingSharedCorrections(reason: reason)
-            }
-            picker.delegate = cleanupDelegate
-            correctionSharePicker = picker
-            correctionShareCleanupDelegate = cleanupDelegate
-            if let button = statusItem.button {
-                picker.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            } else {
-                cleanupPendingSharedCorrections(reason: "missing status button")
-            }
-            log("correction share prepared \(settings.transcriptCorrections.count) corrections")
-        } catch {
-            showCorrectionTransferError(title: "Share Failed", error: error)
-        }
-    }
-
     @objc private func setUpCorrectionsSyncClicked(_ sender: NSMenuItem) {
         showAppForModal()
         let alert = NSAlert()
-        alert.messageText = "Set Up Text Correction Sync"
+        alert.messageText = L("Синхронизация словаря через файл", "Set Up Text Correction Sync")
         alert.informativeText = """
             Molvy can keep corrections in one local file. Put that file in iCloud Drive, Dropbox, Syncthing, or another synced folder to keep multiple Macs aligned without a Molvy account.
 
             Molvy only reads and writes the file you choose.
             """
-        alert.addButton(withTitle: "Create Sync File")
-        alert.addButton(withTitle: "Use Existing File")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L("Создать файл", "Create Sync File"))
+        alert.addButton(withTitle: L("Выбрать существующий", "Use Existing File"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
 
         switch alert.runModal() {
         case .alertFirstButtonReturn:
@@ -13831,19 +13305,14 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         }
     }
 
-    @objc private func syncCorrectionsNowClicked(_ sender: NSMenuItem) {
-        guard correctionSyncFileURL() != nil else { return }
-        scheduleCorrectionSyncScan(force: true, presentErrors: true)
-    }
-
     @objc private func stopSyncingCorrectionsClicked(_ sender: NSMenuItem) {
         showAppForModal()
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Stop Syncing Text Corrections?"
-        alert.informativeText = "Molvy will keep the corrections already on this Mac. The sync file will not be deleted."
-        alert.addButton(withTitle: "Stop Syncing")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = L("Остановить синхронизацию словаря?", "Stop Syncing Text Corrections?")
+        alert.informativeText = L("Замены, которые уже есть на этом Mac, останутся. Файл синхронизации не удаляется.", "Molvy will keep the corrections already on this Mac. The sync file will not be deleted.")
+        alert.addButton(withTitle: L("Остановить", "Stop Syncing"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         settings.transcriptCorrectionsSyncFile = ""
@@ -13962,12 +13431,12 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         showAppForModal()
         if imported.isEmpty {
             let alert = NSAlert()
-            alert.messageText = "No Text Corrections Found"
+            alert.messageText = L("Замен не найдено", "No Text Corrections Found")
             alert.informativeText = allowsEmptyReplace
                 ? "\(sourceName) does not contain any corrections. You can still use it as an empty sync file."
                 : "\(sourceName) does not contain any corrections to import."
             alert.addButton(withTitle: allowsEmptyReplace ? "Use Empty File" : "OK")
-            if allowsEmptyReplace { alert.addButton(withTitle: "Cancel") }
+            if allowsEmptyReplace { alert.addButton(withTitle: L("Отмена", "Cancel")) }
             let response = alert.runModal()
             return allowsEmptyReplace && response == .alertFirstButtonReturn ? .replace : nil
         }
@@ -13981,7 +13450,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
             newCount: summary.newCount
         )
         let alert = NSAlert()
-        alert.messageText = "Import Text Corrections?"
+        alert.messageText = L("Импортировать замены?", "Import Text Corrections?")
         alert.informativeText = """
             \(countText)
 
@@ -13989,9 +13458,9 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
 
             Merge keeps local corrections that are not in the file. Replace All makes this Mac match the file exactly.\(mergeCapWarning.map { "\n\n" + $0 } ?? "")
             """
-        alert.addButton(withTitle: "Merge")
-        alert.addButton(withTitle: "Replace All")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L("Объединить", "Merge"))
+        alert.addButton(withTitle: L("Заменить все", "Replace All"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
 
         switch alert.runModal() {
         case .alertFirstButtonReturn:
@@ -14355,7 +13824,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         alert.alertStyle = .warning
         alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: L("ОК", "OK"))
         alert.runModal()
     }
 
@@ -14364,9 +13833,9 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         showAppForModal()
         let alert = NSAlert()
         alert.messageText = existing == nil ? "Add Text Correction" : "Edit Text Correction"
-        alert.informativeText = "Add the incorrect text Molvy typed, then the text it should paste instead."
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
+        alert.informativeText = L("Укажите, что Molvy написал неправильно, и что нужно вставлять вместо этого.", "Add the incorrect text Molvy typed, then the text it should paste instead.")
+        alert.addButton(withTitle: L("Сохранить", "Save"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
 
         let viewWidth: CGFloat = 520
         let labelHeight: CGFloat = 18
@@ -14440,9 +13909,9 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         showAppForModal()
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Correction Not Saved"
-        alert.informativeText = "Both fields need text."
-        alert.addButton(withTitle: "OK")
+        alert.messageText = L("Замена не сохранена", "Correction Not Saved")
+        alert.informativeText = L("Заполните оба поля.", "Both fields need text.")
+        alert.addButton(withTitle: L("ОК", "OK"))
         alert.runModal()
     }
 
@@ -14467,207 +13936,11 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         updateTranscriptCorrections(corrections)
     }
 
-    @objc private func selectHotkey(_ sender: NSMenuItem) {
-        guard let kc = sender.representedObject as? Int else { return }
-        _ = applyHotkeyChoice(hotkeyChoice(forKeycode: CGKeyCode(kc)))
-    }
-
-    @objc private func recordHotkeyClicked(_ sender: NSMenuItem) {
-        showHotkeyRecorder()
-    }
-
-    @objc private func resetHotkeyClicked(_ sender: NSMenuItem) {
-        if applyHotkeyChoice(hotkeyChoice(forKeycode: DEFAULT_HOTKEY_KEYCODE)) {
-            log("HotkeyListener: reset hotkey to default")
-        }
-    }
-
-    private func applyHotkeyChoice(_ choice: HotkeyChoice) -> Bool {
-        let previous = hotkey.hotkey
-
-        guard let recordable = recordableHotkeyChoice(forKeycode: choice.keycode,
-                                                      modifiers: choice.requiredModifiers) else {
-            if case .rejected(let message) = hotkeyPreferenceUpdateResult(
-                requested: choice,
-                previous: previous,
-                persisted: previous
-            ) {
-                showHotkeyRecordError(message)
-            }
-            return false
-        }
-
-        settings.setConfiguredHotkey(recordable)
-        hotkey.setHotkey(recordable)
-        hotkeyTestSucceeded = false
-
-        switch hotkeyPreferenceUpdateResult(
-            requested: recordable,
-            previous: previous,
-            persisted: settings.configuredHotkey
-        ) {
-        case .saved:
-            rebuildMenu()
-            updateSetupChecklist()
-            return true
-        case .rejected(let message):
-            showHotkeyRecordError(message)
-            return false
-        case .rolledBack(let previous, let message):
-            settings.setConfiguredHotkey(previous)
-            hotkey.setHotkey(previous)
-            showHotkeyRecordError(message)
-            rebuildMenu()
-            return false
-        }
-    }
-
-    private func showHotkeyRecorder() {
-        guard !isRecording, !isBusy, !isTerminating else { return }
-        if let hotkeyRecorder {
-            hotkeyRecorder.present()
-            return
-        }
-        showAppForModal()
-
-        let shouldRestoreHotkeyTap = isReady
-        if shouldRestoreHotkeyTap {
-            hotkey.stop()
-        }
-
-        let recorder = HotkeyRecorderController(language: settings.interfaceLanguage) { [weak self] selected in
-            guard let self else { return }
-            self.hotkeyRecorder = nil
-            let restartSucceeded: Bool
-            if shouldRestoreHotkeyTap && !self.isTerminating {
-                restartSucceeded = self.hotkey.start()
-            } else {
-                restartSucceeded = false
-            }
-            switch hotkeyRecorderRestartAction(
-                shouldRestoreHotkeyTap: shouldRestoreHotkeyTap,
-                isTerminating: self.isTerminating,
-                restartSucceeded: restartSucceeded
-            ) {
-            case .none, .restoredListener:
-                break
-            case .recordFailure:
-                self.recordStartupFailure(
-                    stage: .hotkeyListener,
-                    error: NSError(
-                        domain: "Molvy",
-                        code: -5,
-                        userInfo: [
-                            NSLocalizedDescriptionKey: "The hotkey listener could not restart after recording a hotkey."
-                        ]
-                    ),
-                    reason: "hotkey recorder"
-                )
-            }
-            guard let selected else { return }
-            if self.applyHotkeyChoice(selected) {
-                log("HotkeyListener: recorded hotkey → \(selected.name)")
-            }
-        }
-        hotkeyRecorder = recorder
-        recorder.present()
-    }
-
-    private func showHotkeyRecordError(_ message: String) {
-        showAppForModal()
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Hotkey Not Changed"
-        alert.informativeText = message
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
-    }
-
-    @objc private func selectTriggerMode(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let m = TriggerMode(rawValue: raw) else { return }
-        settings.triggerMode = m
-        hotkey.setTriggerMode(m)
-        rebuildMenu()
-    }
-
-    @objc private func selectPasteSuffix(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let suffix = PasteSuffix(rawValue: raw) else { return }
-        settings.pasteSuffix = suffix
-        rebuildMenu()
-    }
-
     @objc private func selectDictationLanguage(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let lang = DictationLanguage(rawValue: raw) else { return }
         settings.dictationLanguage = lang
         rebuildMenu()
-    }
-
-    @objc private func selectRecentTranscriptLimit(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let limit = RecentTranscriptLimit(rawValue: raw) else { return }
-        settings.recentTranscriptLimit = limit
-        applyRecentTranscriptLimit()
-        rebuildMenu()
-    }
-
-    @objc private func toggleRecordingWaveform(_ sender: NSMenuItem) {
-        settings.showRecordingWaveform.toggle()
-        sender.state = settings.showRecordingWaveform ? .on : .off
-        if settings.showRecordingWaveform, isRecording {
-            showRecordingHUD(mode: .recording, level: recordingVisualLevel)
-        } else {
-            hideRecordingHUD()
-        }
-    }
-
-    @objc private func toggleMute(_ sender: NSMenuItem) {
-        settings.muteWhileRecording.toggle()
-        sender.state = settings.muteWhileRecording ? .on : .off
-    }
-
-    @objc private func toggleRemoveFillerWords(_ sender: NSMenuItem) {
-        settings.removeFillerWords.toggle()
-        sender.state = settings.removeFillerWords ? .on : .off
-    }
-
-    @objc private func toggleFeedbackSounds(_ sender: NSMenuItem) {
-        settings.playFeedbackSounds.toggle()
-        sender.state = settings.playFeedbackSounds ? .on : .off
-    }
-
-    @objc private func toggleDock(_ sender: NSMenuItem) {
-        settings.showInDock.toggle()
-        sender.state = settings.showInDock ? .on : .off
-        refreshActivationPolicy()
-    }
-
-    @objc private func toggleLaunchAtLogin(_ sender: NSMenuItem) {
-        do {
-            switch SMAppService.mainApp.status {
-            case .enabled, .requiresApproval:
-                try SMAppService.mainApp.unregister()
-                log("launch at login disabled")
-            default:
-                try SMAppService.mainApp.register()
-                log("launch at login enabled")
-            }
-        } catch {
-            showLaunchAtLoginError(error)
-        }
-        rebuildMenu()
-    }
-
-    private func showLaunchAtLoginError(_ error: Error) {
-        showAppForModal()
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Launch at Login couldn't be changed"
-        alert.informativeText = "\(error)"
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
     }
 
     @objc private func toggleCheckForUpdates(_ sender: NSMenuItem) {
@@ -14696,16 +13969,16 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         showAppForModal()
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Reset Speech Model Cache?"
+        alert.messageText = L("Скачать модель заново?", "Reset Speech Model Cache?")
         let profile = settings.speechModelProfile
         alert.informativeText = profile.cacheResetDetail
-        alert.addButton(withTitle: "Reset")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L("Сбросить", "Reset"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         isResettingSpeechModelCache = true
         prepareForStartupAttempt()
-        startupStatusTitle = "Resetting speech model cache…"
+        startupStatusTitle = L("Сбрасываю кэш модели…", "Resetting speech model cache…")
         log("ASR: \(profile.shortName) cache reset started")
         rebuildMenu()
 
@@ -14734,9 +14007,9 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         showAppForModal()
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Speech model cache couldn't be reset"
+        alert.messageText = L("Не удалось сбросить кэш модели", "Speech model cache couldn't be reset")
         alert.informativeText = "\(error)"
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: L("ОК", "OK"))
         alert.runModal()
     }
 
@@ -14746,20 +14019,30 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         showAppForModal()
         let alert = NSAlert()
         alert.messageText = "Molvy \(currentBundleVersion())"
-        alert.informativeText = """
-            Lightweight push-to-talk dictation for Apple Silicon Macs.
+        let mode = settings.triggerMode == .hold ? L("удерживать", "hold") : L("нажать и нажать ещё раз", "press to start, press to stop")
+        alert.informativeText = L("""
+            Диктовка для Mac на Apple Silicon. Голос распознаётся на этом Mac.
 
-            Hotkey:  \(hotkey.hotkey.name)
-            Mode:    \(TRIGGER_DISPLAY[settings.triggerMode] ?? settings.triggerMode.rawValue)
+            Клавиша:  \(hotkey.hotkey.name) (\(mode))
+            Модель:   \(settings.speechModelProfile.aboutModelText)
+
+            Ни облачного распознавания, ни телеметрии. В сеть Molvy ходит, только
+            чтобы скачать модель и проверить обновления (и для ИИ-правки, если вы её включили).
+
+            Открытый код, основан на SuperDictate и Parakey (Richard Courtman).
+            github.com/Vasya2004/Molvy · лицензия MIT
+            """, """
+            Dictation for Apple Silicon Macs. Your voice is recognized on this Mac.
+
+            Hotkey:  \(hotkey.hotkey.name) (\(mode))
             Model:   \(settings.speechModelProfile.aboutModelText)
 
-            Local-only dictation. No cloud transcription, no telemetry.
-            Network: model download, optional update check and install.
-            Permissions: microphone audio, paste-at-cursor, push-to-talk hotkey.
+            No cloud transcription, no telemetry. Molvy goes online only to download
+            the model and check for updates (and for AI cleanup, if you turned it on).
 
             Open source, based on SuperDictate and on Parakey by Richard Courtman.
             github.com/Vasya2004/Molvy · MIT licensed
-            """
+            """)
         // Use our app icon instead of NSAlert's default exclamation
         // mark. .icns lives in Contents/Resources/Molvy.icns;
         // NSImage(named:) on Bundle.main resolves it by filename
@@ -14767,8 +14050,8 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         if let icon = NSImage(named: "Molvy") {
             alert.icon = icon
         }
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "View on GitHub")
+        alert.addButton(withTitle: L("ОК", "OK"))
+        alert.addButton(withTitle: L("Открыть на GitHub", "View on GitHub"))
         if alert.runModal() == .alertSecondButtonReturn {
             NSWorkspace.shared.open(GITHUB_REPOSITORY_PAGE)
         }
@@ -14849,30 +14132,30 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
 
 
     private func buildUpdateItem(for release: GitHubRelease) -> NSMenuItem {
-        let parent = NSMenuItem(title: "Update to v\(release.version)",
+        let parent = NSMenuItem(title: L("Обновить до v\(release.version)", "Update to v\(release.version)"),
                                 action: nil, keyEquivalent: "")
         let sub = NSMenu()
         sub.autoenablesItems = false
 
-        let whatsNew = NSMenuItem(title: "What's new…",
+        let whatsNew = NSMenuItem(title: L("Что нового…", "What's new…"),
                                   action: #selector(whatsNewClicked(_:)),
                                   keyEquivalent: "")
         whatsNew.target = self
         sub.addItem(whatsNew)
 
-        let updateNow = NSMenuItem(title: "Update now…",
+        let updateNow = NSMenuItem(title: L("Обновить сейчас…", "Update now…"),
                                    action: #selector(updateNowClicked(_:)),
                                    keyEquivalent: "")
         updateNow.target = self
         sub.addItem(updateNow)
 
-        let remindLater = NSMenuItem(title: "Remind me in 24 hours",
+        let remindLater = NSMenuItem(title: L("Напомнить через сутки", "Remind me in 24 hours"),
                                      action: #selector(remindMeLaterClicked(_:)),
                                      keyEquivalent: "")
         remindLater.target = self
         sub.addItem(remindLater)
 
-        let skip = NSMenuItem(title: "Skip v\(release.version)",
+        let skip = NSMenuItem(title: L("Пропустить v\(release.version)", "Skip v\(release.version)"),
                               action: #selector(skipVersionClicked(_:)),
                               keyEquivalent: "")
         skip.target = self
@@ -14890,8 +14173,8 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         if body.isEmpty { body = "(No release notes available for this version.)" }
         else if body.count > 1500 { body = String(body.prefix(1500)) + "\n\n…" }
         alert.informativeText = body
-        alert.addButton(withTitle: "Close")
-        alert.addButton(withTitle: "Open in Browser")
+        alert.addButton(withTitle: L("Закрыть", "Close"))
+        alert.addButton(withTitle: L("Открыть в браузере", "Open in Browser"))
         let response = alert.runModal()
         if response == .alertSecondButtonReturn,
            let url = URL(string: release.htmlURL) {
@@ -14977,14 +14260,14 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     private func showUpdateAvailableAlert(for release: GitHubRelease, currentVersion: String) {
         showAppForModal()
         let alert = NSAlert()
-        alert.messageText = "Molvy v\(release.version) is available"
-        alert.informativeText = "You're running v\(currentVersion). Nothing is installed unless you choose Update Now."
-        alert.addButton(withTitle: "Update Now")
-        alert.addButton(withTitle: "What's New")
+        alert.messageText = L("Доступна Molvy v\(release.version)", "Molvy v\(release.version) is available")
+        alert.informativeText = L("У вас v\(currentVersion). Ничего не установится, пока вы не нажмёте «Обновить сейчас».", "You're running v\(currentVersion). Nothing is installed unless you choose Update Now.")
+        alert.addButton(withTitle: L("Обновить сейчас", "Update Now"))
+        alert.addButton(withTitle: L("Что нового", "What's New"))
         // Dismissing pauses reminders for 24 h (and hides the update
         // menu item), so the button must say so — "Later" implied a
         // consequence-free dismissal.
-        alert.addButton(withTitle: "Remind Me in 24 Hours")
+        alert.addButton(withTitle: L("Напомнить через сутки", "Remind Me in 24 Hours"))
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
             startUpdate(for: release)
@@ -15048,7 +14331,7 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         alert.messageText = localizedText("Molvy актуален", "Molvy is up to date", language: language)
         alert.informativeText = localizedText("Установлена версия v\(currentVersion).",
                                               "You're running v\(currentVersion).", language: language)
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: L("ОК", "OK"))
         alert.runModal()
     }
 
@@ -15056,9 +14339,9 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
         showAppForModal()
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Couldn't check for updates"
+        alert.messageText = L("Не удалось проверить обновления", "Couldn't check for updates")
         alert.informativeText = manualUpdateCheckFailureText(failure)
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: L("ОК", "OK"))
         alert.runModal()
     }
 

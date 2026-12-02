@@ -438,7 +438,98 @@ extension MolvyControlPanelApp {
             rows = [uiRow(symbol: nil, title: t("Замен пока нет", "No replacements yet"),
                           detail: t("Добавьте первую выше.", "Add the first one above."), accessories: [])]
         }
-        return [title, intro, form, uiCard(rows)]
+        let syncPath = settings.transcriptCorrectionsSyncFile
+        let transfer = NSStackView(views: [
+            linkButton(t("Импорт…", "Import…"), action: #selector(importCorrectionsFromWindowClicked(_:))),
+            linkButton(t("Экспорт…", "Export…"), action: #selector(exportCorrectionsFromWindowClicked(_:))),
+            syncPath.isEmpty
+                ? linkButton(t("Синхронизировать через файл…", "Sync through a file…"),
+                             action: #selector(setUpCorrectionsSyncFromWindowClicked(_:)))
+                : linkButton(t("Остановить синхронизацию (\((syncPath as NSString).lastPathComponent))",
+                               "Stop syncing (\((syncPath as NSString).lastPathComponent))"),
+                             action: #selector(stopCorrectionsSyncFromWindowClicked(_:))),
+        ])
+        transfer.orientation = .horizontal
+        transfer.spacing = 16
+        return [title, intro, form, uiCard(rows), transfer]
+    }
+
+    /// Ask the running agent to perform one of its own actions (it shows the dialogs).
+    func sendAgentCommand(_ command: AgentCommand) {
+        guard MolvyAgentService.isAgentRunning() else {
+            showError(title: t("Служба не запущена", "The service isn’t running"),
+                      detail: t("Включите службу Molvy и попробуйте ещё раз.", "Turn on the Molvy service and try again."))
+            return
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            AGENT_COMMAND_NOTIFICATION, object: command.rawValue, userInfo: nil, deliverImmediately: true)
+    }
+
+    @objc func importCorrectionsFromWindowClicked(_ sender: Any?) { sendAgentCommand(.importCorrections) }
+    @objc func exportCorrectionsFromWindowClicked(_ sender: Any?) { sendAgentCommand(.exportCorrections) }
+    @objc func setUpCorrectionsSyncFromWindowClicked(_ sender: Any?) { sendAgentCommand(.setUpCorrectionsSync) }
+    @objc func stopCorrectionsSyncFromWindowClicked(_ sender: Any?) { sendAgentCommand(.stopCorrectionsSync) }
+    @objc func saveDiagnosticsFromWindowClicked(_ sender: Any?) { sendAgentCommand(.saveDiagnostics) }
+    @objc func copyDiagnosticsFromWindowClicked(_ sender: Any?) { sendAgentCommand(.copyDiagnostics) }
+    @objc func resetModelCacheFromWindowClicked(_ sender: Any?) { sendAgentCommand(.resetSpeechModelCache) }
+    @objc func transcribeAudioFilesFromWindowClicked(_ sender: Any?) { sendAgentCommand(.transcribeAudioFiles) }
+
+    func pasteSuffixRow() -> NSView {
+        let popup = NSPopUpButton()
+        popup.target = self
+        popup.action = #selector(selectPasteSuffixFromWindow(_:))
+        let options: [(PasteSuffix, String)] = [(.appendSpace, t("Пробел", "A space")),
+                                                (.none, t("Ничего", "Nothing")),
+                                                (.appendNewline, t("Новая строка", "A new line"))]
+        for (value, title) in options {
+            popup.addItem(withTitle: title)
+            popup.lastItem?.representedObject = value.rawValue
+        }
+        if let item = popup.itemArray.first(where: { $0.representedObject as? String == settings.pasteSuffix.rawValue }) {
+            popup.select(item)
+        }
+        return uiRow(symbol: "text.append", title: t("После вставки добавлять", "After pasting, add"),
+                     detail: t("Чтобы следующая фраза не слиплась с предыдущей.", "So the next phrase doesn’t run into this one."),
+                     accessories: [popup])
+    }
+
+    @objc func selectPasteSuffixFromWindow(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let value = PasteSuffix(rawValue: raw) else { return }
+        settings.pasteSuffix = value
+        _ = settings.refreshFromDisk()
+        notifySettingsChanged()
+    }
+
+    func menuHistoryLimitRow() -> NSView {
+        let popup = NSPopUpButton()
+        popup.target = self
+        popup.action = #selector(selectMenuHistoryLimit(_:))
+        let options: [(RecentTranscriptLimit, String)] = [(.off, t("Не сохранять историю", "Don’t keep history")),
+                                                          (.last1, t("Последнюю", "The last one")),
+                                                          (.last5, t("Последние 5", "The last 5")),
+                                                          (.last10, t("Последние 10", "The last 10"))]
+        for (value, title) in options {
+            popup.addItem(withTitle: title)
+            popup.lastItem?.representedObject = value.rawValue
+        }
+        if let item = popup.itemArray.first(where: { $0.representedObject as? String == settings.recentTranscriptLimit.rawValue }) {
+            popup.select(item)
+        }
+        return uiRow(symbol: "menubar.rectangle", title: t("В меню Molvy показывать", "Show in the Molvy menu"),
+                     detail: t("«Не сохранять» выключает историю и удаляет сохранённые диктовки.",
+                               "“Don’t keep history” turns history off and deletes saved dictations."),
+                     accessories: [popup])
+    }
+
+    @objc func selectMenuHistoryLimit(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let value = RecentTranscriptLimit(rawValue: raw) else { return }
+        settings.recentTranscriptLimit = value
+        _ = settings.refreshFromDisk()
+        notifySettingsChanged()
+        lastRenderFingerprint = ""
+        refresh(force: true)
     }
 
     func statsViews() -> [NSView] {
@@ -636,6 +727,7 @@ extension MolvyControlPanelApp {
                                   accessories: [languagePopup])]),
                     sectionCaption(t("Текст", "Text")),
                     uiCard([removeFinalPeriodRow(draft),
+                            pasteSuffixRow(),
                             toggleRow(title: t("Убирать слова-паразиты", "Remove filler words"),
                                       detail: t("«Эм», «ну», «uh», «um» и похожие вставки.",
                                                 "“Um”, “uh” and similar fillers."),
@@ -643,7 +735,7 @@ extension MolvyControlPanelApp {
                     sectionCaption(t("ИИ-правка", "AI cleanup")),
                     uiCard([aiCleanupSection(draft)]),
                     sectionCaption(t("История", "History")),
-                    uiCard([historyRetentionRow()])]
+                    uiCard([menuHistoryLimitRow(), historyRetentionRow()])]
         case .audio:
             return [paneTitle(t("Звук", "Audio")),
                     uiCard([microphoneSettingsRow(draft), micTestRow()]),
@@ -721,6 +813,16 @@ extension MolvyControlPanelApp {
                                   title: presentation.title, detail: presentation.detail, accessories: accessories),
                             uiRow(symbol: nil, title: t("Проверять обновления автоматически", "Check for updates automatically"),
                                   detail: nil, accessories: [updates])]),
+                    sectionCaption(t("Поддержка", "Support")),
+                    uiCard([uiRow(symbol: "stethoscope", title: t("Диагностика", "Diagnostics"),
+                                  detail: t("Версия, модель и ошибки — без текстов диктовок.",
+                                            "Version, model and errors — no dictation text."),
+                                  accessories: [panelButton(t("Скопировать", "Copy"), action: #selector(copyDiagnosticsFromWindowClicked(_:))),
+                                                panelButton(t("Сохранить…", "Save…"), action: #selector(saveDiagnosticsFromWindowClicked(_:)))]),
+                            uiRow(symbol: "arrow.clockwise", title: t("Скачать модель заново", "Download the model again"),
+                                  detail: t("Если распознавание сломалось: кэш удаляется, модель скачивается и проверяется.",
+                                            "If recognition broke: the cache is deleted, the model is downloaded and verified."),
+                                  accessories: [panelButton(t("Сбросить…", "Reset…"), action: #selector(resetModelCacheFromWindowClicked(_:)))])]),
                     uiLabel(t("Molvy основан на SuperDictate и Parakey (Richard Courtman). Открытый код, лицензия MIT.",
                               "Molvy is based on SuperDictate and Parakey by Richard Courtman. Open source, MIT licence."),
                             size: 12, color: MolvyBrand.inkFaint)]
@@ -1307,10 +1409,7 @@ extension MolvyControlPanelApp {
     }
 
     func localizedDictationLanguageName(_ value: DictationLanguage) -> String {
-        guard value != .auto else { return t("Определять автоматически", "Detect automatically") }
-        let locale = Locale(identifier: language == .russian ? "ru" : "en")
-        let name = locale.localizedString(forLanguageCode: value.rawValue) ?? value.rawValue
-        return name.prefix(1).uppercased() + name.dropFirst()
+        dictationLanguageDisplayName(value, language: language)
     }
 
     func formattedInteger(_ value: Int) -> String {
