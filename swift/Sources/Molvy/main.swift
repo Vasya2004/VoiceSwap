@@ -15146,6 +15146,14 @@ if let diagnosticResult = runAudioCaptureDiagnostic(arguments: launchArguments) 
         fputs("HUD still failed: \(error.localizedDescription)\n", stderr)
         exit(EXIT_FAILURE)
     }
+} else if launchArguments.first == CONTROL_PANEL_STILL_ARGUMENT {
+    do {
+        try renderControlPanelStill(arguments: Array(launchArguments.dropFirst()))
+        exit(EXIT_SUCCESS)
+    } catch {
+        fputs("Control panel still failed: \(error.localizedDescription)\n", stderr)
+        exit(EXIT_FAILURE)
+    }
 } else if let launch = UpdateProgressLaunch(arguments: launchArguments) {
     let delegate = UpdateProgressAppDelegate(launch: launch)
     app.delegate = delegate

@@ -26,9 +26,9 @@ grep -q 'Restarting the build natively for Apple Silicon' scripts/build-app.sh
 grep -q 'validate_output_app_path "$OUTPUT_APP"' scripts/build-app.sh
 grep -q 'EXPECTED_CONTENT_SHA256=' scripts/package-model.sh
 
-settings_save_handler="$(sed -n '/@objc private func saveSettingsClicked/,/private func captureAISettingsFields/p' swift/Sources/Molvy/ControlPanel.swift)"
-grep -Fq 'refreshSettingsWindow()' <<<"$settings_save_handler" || {
-    printf 'Settings save handler must refresh the unified window after saving.\n' >&2
+# Settings apply immediately: every draft change must schedule an autosave.
+grep -Fq 'didSet { if settingsDraft != nil, settingsDraft != oldValue { scheduleAutosave() } }' swift/Sources/Molvy/ControlPanel.swift || {
+    printf 'Control panel settings must autosave when the draft changes.\n' >&2
     exit 1
 }
 

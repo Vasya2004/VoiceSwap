@@ -19,26 +19,35 @@ private final class ControlPanelBackgroundView: NSView {
 
 @MainActor
 final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private var window: NSWindow?
-    private var settingsWindow: NSWindow?
-    private var selectedSection = 0
-    private var refreshTimer: Timer?
-    private var serviceOperation: ControlPanelServiceOperation?
-    private var serviceOperationStartedAt: TimeInterval = 0
-    private var updateTask: Task<Void, Never>?
-    private var updateState: ControlPanelUpdateState = .checking
-    private var lastRenderFingerprint = ""
-    private let settings = Settings.shared
-    private var permissionClickCount: [Permission: Int] = [:]
-    private var settingsDraft: ControlPanelSettingsDraft?
-    private var hotkeyRecorder: HotkeyRecorderController?
-    private weak var aiKeyField: NSSecureTextField?
-    private weak var aiBaseURLField: NSTextField?
-    private weak var aiModelField: NSTextField?
-    private weak var settingsScrollView: NSScrollView?
-    private var pendingAIKey = ""
+    var window: NSWindow?
+    var settingsWindow: NSWindow?
+    var hubSection: ControlPanelHubSection = .home
+    var settingsPane: ControlPanelSettingsPane?
+    var historyQuery = ""
+    weak var historyListStack: NSStackView?
+    weak var hubScrollView: NSScrollView?
+    weak var correctionSourceField: NSTextField?
+    weak var correctionReplacementField: NSTextField?
+    var autosaveScheduled = false
+    var refreshTimer: Timer?
+    var serviceOperation: ControlPanelServiceOperation?
+    var serviceOperationStartedAt: TimeInterval = 0
+    var updateTask: Task<Void, Never>?
+    var updateState: ControlPanelUpdateState = .checking
+    var lastRenderFingerprint = ""
+    let settings = Settings.shared
+    var permissionClickCount: [Permission: Int] = [:]
+    var settingsDraft: ControlPanelSettingsDraft? {
+        didSet { if settingsDraft != nil, settingsDraft != oldValue { scheduleAutosave() } }
+    }
+    var hotkeyRecorder: HotkeyRecorderController?
+    weak var aiKeyField: NSSecureTextField?
+    weak var aiBaseURLField: NSTextField?
+    weak var aiModelField: NSTextField?
+    weak var settingsScrollView: NSScrollView?
+    var pendingAIKey = ""
 
-    private var language: InterfaceLanguage { settings.interfaceLanguage }
+    var language: InterfaceLanguage { settings.interfaceLanguage }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard MolvyControlPanelRegistry.claimCurrentPanel() else {
@@ -93,11 +102,11 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func t(_ russian: String, _ english: String) -> String {
+    func t(_ russian: String, _ english: String) -> String {
         localizedText(russian, english, language: language)
     }
 
-    private func showWindow() {
+    func showWindow() {
         if let window {
             refresh(force: true)
             window.makeKeyAndOrderFront(nil)
@@ -106,12 +115,13 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
-                              styleMask: [.titled, .closable, .miniaturizable],
+                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                               backing: .buffered,
                               defer: false)
         window.title = "Molvy"
         window.titlebarAppearsTransparent = true
-        window.backgroundColor = .windowBackgroundColor
+        window.titleVisibility = .hidden
+        window.backgroundColor = MolvyBrand.surface0
         window.contentMinSize = NSSize(width: 900, height: 620)
         window.contentMaxSize = NSSize(width: 900, height: 620)
         window.isReleasedWhenClosed = false
@@ -123,7 +133,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func startRefreshTimer() {
+    func startRefreshTimer() {
         refreshTimer?.invalidate()
         refreshTimer = Timer.scheduledTimer(timeInterval: 0.75,
                                             target: self,
@@ -133,13 +143,13 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshTimer?.tolerance = 0.15
     }
 
-    @objc private func refreshTimerFired(_ timer: Timer) {
+    @objc func refreshTimerFired(_ timer: Timer) {
         refresh()
     }
 
     /// A running service that already reports a settled state is shown as it
     /// is: the panel must never keep saying "starting" for a ready service.
-    private func settleStartingOperationIfServiceReady() {
+    func settleStartingOperationIfServiceReady() {
         guard serviceOperation == .starting,
               let state = AgentRuntimeStateStore.read(),
               MolvyAgentService.isAgentRunning() else { return }
@@ -152,40 +162,23 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         log("control panel: service starting settled by runtime state \(state.status)")
     }
 
-    private func refresh(force: Bool = false) {
+    func refresh(force: Bool = false) {
         guard let window else { return }
         settleStartingOperationIfServiceReady()
         let fingerprint = renderFingerprint()
         guard force || fingerprint != lastRenderFingerprint else { return }
         lastRenderFingerprint = fingerprint
-        if selectedSection != 0 { captureAISettingsFields() }
-        resizeCompactPanel(window)
-        window.title = t("Molvy — панель управления", "Molvy — Control Panel")
+        if settingsPane != nil { captureAISettingsFields() }
+        let hubOffset = hubScrollView?.contentView.bounds.origin.y ?? 0
+        let settingsOffset = settingsScrollView?.contentView.bounds.origin.y ?? 0
+        window.title = "Molvy"
         window.contentView = makeContentView()
-        if let settingsWindow, settingsWindow.isVisible {
-            settingsWindow.title = t("Настройки Molvy", "Molvy Settings")
-        }
+        window.contentView?.layoutSubtreeIfNeeded()
+        restoreScrollOffset(hubScrollView, to: hubOffset)
+        restoreScrollOffset(settingsScrollView, to: settingsOffset)
     }
 
-    private func resizeCompactPanel(_ window: NSWindow) {
-        let missingCount = Permission.allCases.filter { !Permissions.isGranted($0) }.count
-        let state = AgentRuntimeStateStore.read()
-        let showsModelProgress = MolvyAgentService.isAgentRunning()
-            && state?.status == "starting"
-            && state?.modelDownloadPhase != nil
-        let modelProgressHeight = showsModelProgress ? 26 : 0
-        let height = CGFloat(620 + max(0, missingCount - 1) * 28 + modelProgressHeight)
-        let oldTop = window.frame.maxY
-        let size = NSSize(width: 900, height: height)
-        window.contentMinSize = size
-        window.contentMaxSize = size
-        window.setContentSize(size)
-        var frame = window.frame
-        frame.origin.y = oldTop - frame.height
-        window.setFrame(frame, display: false)
-    }
-
-    private func renderFingerprint() -> String {
+    func renderFingerprint() -> String {
         let state = AgentRuntimeStateStore.read()
         let permissions = Permission.allCases.map { Permissions.isGranted($0) ? "1" : "0" }.joined()
         let inputDevices = settingsWindow?.isVisible == true
@@ -244,10 +237,11 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
                 settings.recordingHUDTranscribingColor.rawValue,
                 settings.recordingHUDBackgroundStyle.rawValue,
                 settings.recordingHUDSize.rawValue,
-                permissionClickCount.description].joined(separator: "::")
+                permissionClickCount.description,
+                hubFingerprint()].joined(separator: "::")
     }
 
-    private func updateStateFingerprint() -> String {
+    func updateStateFingerprint() -> String {
         switch updateState {
         case .checking:
             return "checking"
@@ -262,320 +256,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func makeContentView() -> NSView {
-        let background = ControlPanelBackgroundView()
-        let sidebar = NSView()
-        sidebar.translatesAutoresizingMaskIntoConstraints = false
-        background.addSubview(sidebar)
-
-        let navigation = NSStackView()
-        navigation.orientation = .vertical
-        navigation.alignment = .leading
-        navigation.spacing = 9
-        navigation.translatesAutoresizingMaskIntoConstraints = false
-        sidebar.addSubview(navigation)
-        navigation.addArrangedSubview(panelSymbol("waveform", color: MolvyBrand.accent,
-            description: "Molvy", pointSize: 28))
-        navigation.addArrangedSubview(panelLabel("Molvy", size: 23, weight: .semibold))
-        let sections = [("Обзор", "Overview"), ("Диктовка", "Dictation"),
-                        ("Текст", "Text"), ("Звук", "Audio"),
-                        ("Индикатор", "Indicator"), ("Модель и файлы", "Model & Files"),
-                        ("Разрешения", "Permissions")]
-        for (index, section) in sections.enumerated() {
-            let button = panelButton(t(section.0, section.1), action: #selector(selectSection(_:)))
-            button.tag = index
-            button.isBordered = false
-            button.wantsLayer = true
-            button.layer?.cornerRadius = 7
-            button.layer?.backgroundColor = (index == selectedSection
-                ? MolvyBrand.accentTint : NSColor.clear).cgColor
-            button.attributedTitle = NSAttributedString(string: t(section.0, section.1), attributes: [
-                .foregroundColor: index == selectedSection ? MolvyBrand.accentText : NSColor.labelColor,
-                .font: NSFont.systemFont(ofSize: 13, weight: index == selectedSection ? .semibold : .regular)
-            ])
-            button.alignment = .left
-            navigation.addArrangedSubview(button)
-            button.widthAnchor.constraint(equalToConstant: 152).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        }
-        let local = panelLabel(t("Ваш голос.\nВаши слова.", "Your voice.\nYour words."),
-                               size: 16, weight: .medium, color: .secondaryLabelColor)
-        local.translatesAutoresizingMaskIntoConstraints = false
-        sidebar.addSubview(local)
-
-        let root = NSStackView()
-        root.orientation = .vertical
-        root.alignment = .leading
-        root.spacing = 20
-        root.translatesAutoresizingMaskIntoConstraints = false
-        background.addSubview(root)
-        if selectedSection == 0 {
-            root.addArrangedSubview(compactHeaderView())
-            root.addArrangedSubview(panelLabel(t("Просто начните говорить.", "Just start speaking."),
-                                               size: 30, weight: .semibold))
-            root.addArrangedSubview(panelLabel(
-                t("Превращайте мысли в текст — в любом приложении на вашем Mac.",
-                  "Turn your thoughts into text — in any app on your Mac."),
-                size: 14, color: .secondaryLabelColor))
-            root.addArrangedSubview(compactServiceCard())
-            root.addArrangedSubview(compactPermissionsCard())
-            root.addArrangedSubview(compactUpdateCard())
-            root.addArrangedSubview(compactPrivacyFooter())
-        } else {
-            let content = makeSettingsContentView()
-            root.addArrangedSubview(content)
-            content.heightAnchor.constraint(equalTo: background.heightAnchor, constant: -54).isActive = true
-        }
-        NSLayoutConstraint.activate([
-            sidebar.leadingAnchor.constraint(equalTo: background.leadingAnchor),
-            sidebar.topAnchor.constraint(equalTo: background.topAnchor),
-            sidebar.bottomAnchor.constraint(equalTo: background.bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: 200),
-            navigation.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 24),
-            navigation.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -24),
-            navigation.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 32),
-            local.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 24),
-            local.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -30),
-            root.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 36),
-            root.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -36),
-            root.topAnchor.constraint(equalTo: background.topAnchor, constant: 30),
-            root.bottomAnchor.constraint(lessThanOrEqualTo: background.bottomAnchor, constant: -24)
-        ])
-        for view in root.arrangedSubviews {
-            view.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-        }
-        return background
-    }
-
-    private func makeSettingsContentView() -> NSView {
-        let draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
-        let root = NSStackView()
-        root.orientation = .vertical
-        root.alignment = .leading
-        root.spacing = 11
-        root.edgeInsets = NSEdgeInsets(top: 22, left: 24, bottom: 22, right: 24)
-        root.translatesAutoresizingMaskIntoConstraints = false
-
-        root.addArrangedSubview(settingsHeaderView())
-        root.addArrangedSubview(separator())
-
-        if selectedSection == 1 {
-            // Диктовка
-            root.addArrangedSubview(sectionHeader(t("Диктовка", "Dictation")))
-            root.addArrangedSubview(hotkeyRow(
-                title: t("Горячая клавиша", "Shortcut"),
-                shortcut: draft.dictationHotkey,
-                kind: .dictation,
-                toolTip: t("Начать запись. Повторное нажатие завершает её выбранным способом.",
-                           "Start recording. Press again to finish using the selected action.")
-            ))
-            root.addArrangedSubview(primaryCompletionBehaviorRow(draft))
-            root.addArrangedSubview(alternateCompletionRow(draft))
-            root.addArrangedSubview(enterDelayRow(draft))
-            root.addArrangedSubview(hotkeyRow(
-                title: t("История", "History"),
-                shortcut: draft.historyHotkey,
-                kind: .history,
-                toolTip: t("Открыть или закрыть последние транскрипции.",
-                           "Open or close recent transcriptions.")
-            ))
-            root.addArrangedSubview(separator())
-
-        }
-        if selectedSection == 2 {
-            // Текст
-            root.addArrangedSubview(sectionHeader(t("Обработка текста", "Text processing")))
-            root.addArrangedSubview(removeFinalPeriodRow(draft))
-            root.addArrangedSubview(toggleRow(
-                title: t("Убирать слова-паразиты", "Remove filler words"),
-                detail: t("Удаляет «эм», «ну», «uh», «um» и похожие вставки из распознанного текста.",
-                          "Removes “um”, “uh” and similar fillers from the transcribed text."),
-                option: .removeFillerWords,
-                isOn: draft.removeFillerWords
-            ))
-            root.addArrangedSubview(aiCleanupSection(draft))
-            root.addArrangedSubview(separator())
-
-        }
-        if selectedSection == 3 {
-            // Звук
-            root.addArrangedSubview(sectionHeader(t("Звук", "Audio")))
-            root.addArrangedSubview(microphoneSettingsRow(draft))
-            root.addArrangedSubview(toggleRow(
-                title: t("Звуки начала и конца записи", "Start and stop sounds"),
-                detail: t("Короткий сигнал при старте, завершении и ошибке.",
-                          "A short cue when recording starts, stops, or fails."),
-                option: .feedbackSounds,
-                isOn: draft.playFeedbackSounds
-            ))
-            root.addArrangedSubview(toggleRow(
-                title: t("Приглушать звук на время записи", "Mute while recording"),
-                detail: t("Системный звук выключается, пока идёт диктовка, и возвращается после неё.",
-                          "System audio is muted during dictation and restored afterwards."),
-                option: .muteWhileRecording,
-                isOn: draft.muteWhileRecording
-            ))
-            root.addArrangedSubview(separator())
-
-        }
-        if selectedSection == 4 {
-            // Внешний вид
-            root.addArrangedSubview(sectionHeader(t("Индикатор записи", "Recording indicator")))
-            root.addArrangedSubview(toggleRow(
-                title: t("Показывать индикатор", "Show indicator"),
-                detail: t("Плавающая капсула с анимацией во время записи и распознавания.",
-                          "Floating capsule with animation while recording and transcribing."),
-                option: .showWaveform,
-                isOn: draft.showRecordingWaveform
-            ))
-            root.addArrangedSubview(popupRow(
-                title: t("Анимация", "Animation"),
-                detail: t("Как выглядит индикатор во время записи. Когда запись не идёт, на экране ничего нет.",
-                          "How the indicator looks while recording. Nothing is shown on screen when idle."),
-                selectedValue: draft.hudAnimationStyle.rawValue,
-                options: RecordingHUDAnimationStyle.allCases.map { (localizedHUDAnimationName($0), $0.rawValue) },
-                action: #selector(selectRecordingHUDAnimationStyle(_:)),
-                toolTip: t("Выбрать капсулу, светящуюся волну или строку «Слушаю…».", "Choose the capsule, the glowing wave, or the “Listening…” bar.")
-            ))
-            root.addArrangedSubview(popupRow(
-                title: t("Размер индикатора", "Indicator size"),
-                detail: t("Размер плавающего индикатора записи.",
-                          "Size of the floating recording indicator."),
-                selectedValue: draft.hudSize.rawValue,
-                options: RecordingHUDSize.allCases.map { (localizedHUDSizeName($0), $0.rawValue) },
-                action: #selector(selectRecordingHUDSize(_:)),
-                toolTip: t("Выбрать компактную, обычную или крупную капсулу.",
-                           "Choose a compact, standard, or large capsule.")
-            ))
-            root.addArrangedSubview(separator())
-
-        }
-        if selectedSection == 5 {
-            // Файлы и модель
-            root.addArrangedSubview(sectionHeader(t("Файлы и модель", "Files and model")))
-            root.addArrangedSubview(audioFileOutputDirectoryRow(draft))
-            root.addArrangedSubview(speechModelRow(draft))
-
-            root.addArrangedSubview(separator())
-        }
-        if selectedSection == 6 {
-            root.addArrangedSubview(sectionHeader(t("Разрешения macOS", "macOS permissions")))
-            root.addArrangedSubview(compactPermissionsCard())
-            root.addArrangedSubview(permissionsRecoveryRow())
-        }
-        root.addArrangedSubview(settingsActionsRow(draft: draft))
-        root.addArrangedSubview(privacyInfoView())
-
-        let background = NSView()
-
-        let scroll = NSScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.drawsBackground = false
-        scroll.contentView.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        settingsScrollView = scroll
-
-        let document = SettingsDocumentView()
-        document.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(root)
-        scroll.documentView = document
-        background.addSubview(scroll)
-
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: background.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: background.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: background.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: background.bottomAnchor),
-            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            root.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            root.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            root.topAnchor.constraint(equalTo: document.topAnchor),
-            root.bottomAnchor.constraint(equalTo: document.bottomAnchor),
-        ])
-
-        let innerWidthInset = -(root.edgeInsets.left + root.edgeInsets.right)
-        for view in root.arrangedSubviews {
-            view.widthAnchor.constraint(equalTo: root.widthAnchor,
-                                        constant: innerWidthInset).isActive = true
-        }
-        return background
-    }
-
-    private func compactHeaderView() -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 14
-
-        let text = NSStackView()
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 1
-        text.addArrangedSubview(panelLabel("Molvy", size: 20, weight: .semibold))
-        text.addArrangedSubview(panelLabel(
-            t("Локальная диктовка · работает в фоне", "Local dictation · runs in the background"),
-            size: 11.5,
-            color: .secondaryLabelColor
-        ))
-
-        let version = panelLabel("v\(currentBundleVersion())", size: 11, color: .tertiaryLabelColor)
-        version.setContentHuggingPriority(.required, for: .horizontal)
-        version.toolTip = t("Установленная версия Molvy", "Installed Molvy version")
-
-        let languageControl = NSSegmentedControl(labels: ["RU", "EN"],
-                                                 trackingMode: .selectOne,
-                                                 target: self,
-                                                 action: #selector(selectInterfaceLanguage(_:)))
-        languageControl.selectedSegment = language == .russian ? 0 : 1
-        languageControl.controlSize = .small
-        languageControl.toolTip = t("Язык панели и настроек", "Panel and settings language")
-        languageControl.setContentHuggingPriority(.required, for: .horizontal)
-
-        let settingsButton = compactIconButton(
-            symbol: "gearshape.fill",
-            accessibilityTitle: t("Открыть настройки", "Open Settings"),
-            toolTip: t("Открыть настройки диктовки и внешний вид индикатора",
-                       "Open dictation and indicator appearance settings"),
-            action: #selector(openSettingsClicked(_:))
-        )
-
-        row.addArrangedSubview(text)
-        row.addArrangedSubview(NSView())
-        row.addArrangedSubview(version)
-        row.addArrangedSubview(languageControl)
-        row.addArrangedSubview(settingsButton)
-        return row
-    }
-
-    private func settingsHeaderView() -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 12
-
-        let text = NSStackView()
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 2
-        text.addArrangedSubview(panelLabel(t("Настройки", "Settings"), size: 20, weight: .semibold))
-        text.addArrangedSubview(panelLabel(
-            t("Изменения применяются после сохранения — перезапуск модели не нужен.",
-              "Changes apply after saving; the speech model does not need to restart."),
-            size: 11.5,
-            color: .secondaryLabelColor
-        ))
-        row.addArrangedSubview(text)
-        row.addArrangedSubview(NSView())
-        row.addArrangedSubview(panelLabel("v\(currentBundleVersion())", size: 11, color: .tertiaryLabelColor))
-        return row
-    }
-
-    private func compactServiceCard() -> NSView {
+    func compactServiceCard() -> NSView {
         let running = MolvyAgentService.isAgentRunning()
         let state = AgentRuntimeStateStore.read()
         let presentation = servicePresentation(running: running, state: state)
@@ -690,7 +371,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return card
     }
 
-    private func compactPermissionsCard() -> NSView {
+    func compactPermissionsCard() -> NSView {
         let missing = Permission.allCases.filter { !Permissions.isGranted($0) }
         let card = compactCard()
         let content = NSStackView()
@@ -740,7 +421,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return card
     }
 
-    private func compactPermissionRow(_ permission: Permission) -> NSView {
+    func compactPermissionRow(_ permission: Permission) -> NSView {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -762,7 +443,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    private func compactUpdateCard() -> NSView {
+    func compactUpdateCard() -> NSView {
         let card = compactCard()
         let row = NSStackView()
         row.orientation = .horizontal
@@ -800,7 +481,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return card
     }
 
-    private func compactUpdatePresentation() -> (symbol: String,
+    func compactUpdatePresentation() -> (symbol: String,
                                                    color: NSColor,
                                                    title: String,
                                                    detail: String,
@@ -842,29 +523,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func compactPrivacyFooter() -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 7
-        row.addArrangedSubview(panelSymbol("xmark.circle",
-                                           color: .tertiaryLabelColor,
-                                           description: nil,
-                                           pointSize: 10))
-        let label = panelLabel(
-            t("Панель можно закрыть — диктовка продолжит работать в фоне.",
-              "You can close this panel — dictation keeps running in the background."),
-            size: 10.5,
-            color: .tertiaryLabelColor
-        )
-        label.toolTip = t("Это только панель управления. Аудио и распознавание остаются на Mac.",
-                          "This is only the control panel. Audio and transcription stay on this Mac.")
-        row.addArrangedSubview(label)
-        row.addArrangedSubview(NSView())
-        return row
-    }
-
-    private func operationTitle(_ operation: ControlPanelServiceOperation) -> String {
+    func operationTitle(_ operation: ControlPanelServiceOperation) -> String {
         switch operation {
         case .starting: return t("Запускаю службу диктовки", "Starting dictation service")
         case .restarting: return t("Перезапускаю фоновую службу", "Restarting background service")
@@ -872,7 +531,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func operationDetail(_ operation: ControlPanelServiceOperation) -> String {
+    func operationDetail(_ operation: ControlPanelServiceOperation) -> String {
         switch operation {
         case .starting:
             return t("Подключаю глобальный хоткей и локальную модель.\nОбычно 1–3 секунды; при первой загрузке дольше.",
@@ -886,7 +545,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func servicePresentation(running: Bool,
+    func servicePresentation(running: Bool,
                                      state: AgentRuntimeState?) -> (status: String, detail: String, color: NSColor) {
         if let operation = serviceOperation {
             if operation != .stopping,
@@ -924,7 +583,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
                 settings.agentEnabled ? MolvyBrand.danger : .secondaryLabelColor)
     }
 
-    private func checkForUpdates() {
+    func checkForUpdates() {
         updateTask?.cancel()
         updateState = .checking
         refresh(force: true)
@@ -955,7 +614,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func localizedUpdateFailure(_ failure: UpdateCheckFailure) -> String {
+    func localizedUpdateFailure(_ failure: UpdateCheckFailure) -> String {
         guard language == .russian else { return manualUpdateCheckFailureText(failure) }
         switch failure {
         case .network:
@@ -969,7 +628,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func beginInAppUpdate(for release: GitHubRelease) {
+    func beginInAppUpdate(for release: GitHubRelease) {
         guard updateTask == nil else { return }
         let version = release.version
         updateState = .preparing(
@@ -1014,7 +673,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func launchPreparedUpdate(_ prepared: PreparedMolvyUpdate) throws {
+    func launchPreparedUpdate(_ prepared: PreparedMolvyUpdate) throws {
         let statePath = try createPrivateUpdateProgressStateFile()
         let helperLog = try openPrivateUpdateHelperLog()
         let appURL = Bundle.main.bundleURL
@@ -1071,7 +730,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func launchUpdateProgressApp(statePath: String,
+    func launchUpdateProgressApp(statePath: String,
                                          logPath: String,
                                          targetVersion: String) throws -> String {
         let sourceAppURL = Bundle.main.bundleURL
@@ -1105,7 +764,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func statusRow(title: String,
+    func statusRow(title: String,
                            detail: String,
                            status: String,
                            statusColor: NSColor,
@@ -1146,7 +805,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    private func hotkeyRow(title: String,
+    func hotkeyRow(title: String,
                            shortcut: HotkeyChoice,
                            kind: ControlPanelShortcutKind,
                            toolTip: String) -> NSView {
@@ -1169,7 +828,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    private func primaryCompletionBehaviorRow(_ draft: ControlPanelSettingsDraft) -> NSView {
+    func primaryCompletionBehaviorRow(_ draft: ControlPanelSettingsDraft) -> NSView {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -1207,7 +866,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    private func alternateCompletionRow(_ draft: ControlPanelSettingsDraft) -> NSView {
+    func alternateCompletionRow(_ draft: ControlPanelSettingsDraft) -> NSView {
         let behavior = draft.primaryCompletionBehavior.opposite
         let row = NSStackView()
         row.orientation = .horizontal
@@ -1259,7 +918,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    private static let enterDelayOptions: [(title: String, value: String)] = [
+    static let enterDelayOptions: [(title: String, value: String)] = [
         ("0 ms", "0"),
         ("50 ms", "50"),
         ("80 ms", "80"),
@@ -1268,7 +927,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         ("300 ms", "300"),
     ]
 
-    private func enterDelayRow(_ draft: ControlPanelSettingsDraft) -> NSView {
+    func enterDelayRow(_ draft: ControlPanelSettingsDraft) -> NSView {
         popupRow(
             title: t("Задержка Enter", "Enter delay"),
             detail: t("Пауза между вставкой текста и нажатием Enter.",
@@ -1281,7 +940,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         )
     }
 
-    private func aiCleanupSection(_ draft: ControlPanelSettingsDraft) -> NSView {
+    func aiCleanupSection(_ draft: ControlPanelSettingsDraft) -> NSView {
         let section = NSStackView()
         section.orientation = .vertical
         section.alignment = .leading
@@ -1402,7 +1061,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return section
     }
 
-    private func audioFileOutputDirectoryRow(_ draft: ControlPanelSettingsDraft) -> NSView {
+    func audioFileOutputDirectoryRow(_ draft: ControlPanelSettingsDraft) -> NSView {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -1439,7 +1098,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    private func microphoneSettingsRow(_ draft: ControlPanelSettingsDraft) -> NSView {
+    func microphoneSettingsRow(_ draft: ControlPanelSettingsDraft) -> NSView {
         let devices = availableAudioInputDevices()
         let preference = draft.inputDevicePreference
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1521,16 +1180,16 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     // MARK: - Секции и переключатели настроек
 
-    private enum DraftOption: String {
+    enum DraftOption: String {
         case removeFillerWords, feedbackSounds, muteWhileRecording, showWaveform
     }
 
-    private func sectionHeader(_ title: String) -> NSView {
+    func sectionHeader(_ title: String) -> NSView {
         panelLabel(title.uppercased(), size: 11, weight: .semibold, color: .secondaryLabelColor)
     }
 
     /// Строка «заголовок + пояснение + переключатель» для булевых опций черновика.
-    private func toggleRow(title: String, detail: String, option: DraftOption, isOn: Bool) -> NSView {
+    func toggleRow(title: String, detail: String, option: DraftOption, isOn: Bool) -> NSView {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -1561,7 +1220,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    @objc private func toggleDraftOption(_ sender: NSSwitch) {
+    @objc func toggleDraftOption(_ sender: NSSwitch) {
         guard let raw = sender.identifier?.rawValue, let option = DraftOption(rawValue: raw) else { return }
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
         let isOn = sender.state == .on
@@ -1575,7 +1234,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func selectRecordingHUDAnimationStyle(_ sender: NSPopUpButton) {
+    @objc func selectRecordingHUDAnimationStyle(_ sender: NSPopUpButton) {
         guard let raw = sender.selectedItem?.representedObject as? String,
               let style = RecordingHUDAnimationStyle(rawValue: raw) else { return }
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
@@ -1584,7 +1243,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    private func localizedHUDAnimationName(_ style: RecordingHUDAnimationStyle) -> String {
+    func localizedHUDAnimationName(_ style: RecordingHUDAnimationStyle) -> String {
         switch style {
         case .bars: return t("Капсула со столбиками", "Capsule with bars")
         case .glow: return t("Светящаяся волна", "Glowing wave")
@@ -1593,7 +1252,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     /// Выбор локальной модели распознавания, её статус и быстрый доступ к папке.
-    private func speechModelRow(_ draft: ControlPanelSettingsDraft) -> NSView {
+    func speechModelRow(_ draft: ControlPanelSettingsDraft) -> NSView {
         let profile = draft.speechModelProfile
         let installed = speechModelCacheExists(for: profile)
         let row = NSStackView()
@@ -1643,7 +1302,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    @objc private func selectSpeechModelProfile(_ sender: NSPopUpButton) {
+    @objc func selectSpeechModelProfile(_ sender: NSPopUpButton) {
         guard let raw = sender.selectedItem?.representedObject as? String,
               let profile = SpeechModelProfile(rawValue: raw) else { return }
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
@@ -1652,13 +1311,13 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func revealSpeechModelClicked(_ sender: NSButton) {
+    @objc func revealSpeechModelClicked(_ sender: NSButton) {
         let profile = (settingsDraft ?? ControlPanelSettingsDraft(settings: settings)).speechModelProfile
         let directory = speechModelCacheDirectory(for: profile)
         NSWorkspace.shared.activateFileViewerSelecting([directory])
     }
 
-    private func removeFinalPeriodRow(_ draft: ControlPanelSettingsDraft) -> NSView {
+    func removeFinalPeriodRow(_ draft: ControlPanelSettingsDraft) -> NSView {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -1697,7 +1356,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    private func permissionsRecoveryRow() -> NSView {
+    func permissionsRecoveryRow() -> NSView {
         let runtime = AgentRuntimeStateStore.read()
         let dictationInProgress = runtime?.isRecording == true
             || runtime?.isTranscribing == true
@@ -1742,7 +1401,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    private func popupRow(title: String,
+    func popupRow(title: String,
                           detail: String,
                           selectedValue: String,
                           options: [(title: String, value: String)],
@@ -1758,7 +1417,9 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         text.alignment = .leading
         text.spacing = 3
         text.addArrangedSubview(panelLabel(title, size: 13, weight: .semibold))
-        text.addArrangedSubview(panelLabel(detail, size: 12, color: .secondaryLabelColor))
+        if !detail.isEmpty {
+            text.addArrangedSubview(panelLabel(detail, size: 12, color: .secondaryLabelColor))
+        }
 
         let popup = NSPopUpButton()
         popup.target = self
@@ -1778,59 +1439,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return row
     }
 
-    private func settingsActionsRow(draft: ControlPanelSettingsDraft) -> NSView {
-        let persisted = ControlPanelSettingsDraft(settings: settings)
-        let hasChanges = draft != persisted
-        let validation = settingsValidationMessage(draft)
-        let agentState = AgentRuntimeStateStore.read()
-        let dictationInProgress = agentState?.isRecording == true
-            || agentState?.isTranscribing == true
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 10
-
-        let unsavedMessage = dictationInProgress
-            ? t("Завершите текущую диктовку, чтобы сохранить",
-                "Finish the current dictation before saving")
-            : t("Есть несохранённые изменения", "You have unsaved changes")
-        let message = panelLabel(
-            validation ?? (hasChanges
-                ? unsavedMessage
-                : t("Все изменения сохранены", "All changes are saved")),
-            size: 11.5,
-            weight: .medium,
-            color: validation == nil ? .secondaryLabelColor : MolvyBrand.danger
-        )
-        message.toolTip = validation
-        row.addArrangedSubview(message)
-        row.addArrangedSubview(NSView())
-
-        row.addArrangedSubview(panelButton(
-            t("Отменить", "Discard"),
-            action: #selector(discardSettingsClicked(_:)),
-            enabled: hasChanges && serviceOperation == nil,
-            toolTip: t("Отменить несохранённые изменения.", "Discard unsaved changes.")
-        ))
-        let save = panelButton(
-            t("Сохранить", "Save"),
-            action: #selector(saveSettingsClicked(_:)),
-            enabled: hasChanges
-                && validation == nil
-                && serviceOperation == nil
-                && !dictationInProgress,
-            toolTip: dictationInProgress
-                ? t("Сначала завершите текущую диктовку.",
-                    "Finish the current dictation first.")
-                : t("Сохранить и применить настройки без перезапуска модели.",
-                    "Save and apply settings without restarting the speech model.")
-        )
-        save.keyEquivalent = "\r"
-        row.addArrangedSubview(save)
-        return row
-    }
-
-    private func settingsValidationMessage(_ draft: ControlPanelSettingsDraft) -> String? {
+    func settingsValidationMessage(_ draft: ControlPanelSettingsDraft) -> String? {
         let shortcuts = draft.alternateCompletionEnabled
             ? [draft.dictationHotkey, draft.alternateCompletionHotkey, draft.historyHotkey]
             : [draft.dictationHotkey, draft.historyHotkey]
@@ -1864,27 +1473,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return nil
     }
 
-    private func privacyInfoView() -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        let icon = NSImageView(image: NSImage(systemSymbolName: "lock.shield.fill",
-                                              accessibilityDescription: nil) ?? NSImage())
-        icon.contentTintColor = .secondaryLabelColor
-        row.addArrangedSubview(icon)
-        let label = panelLabel(
-            t("Аудио и распознавание остаются на Mac. Интернет нужен для первой загрузки модели, обновлений и — если включена AI-чистка — для отправки текста на выбранный вами сервер.",
-              "Audio and transcription stay on this Mac. Internet is used for the first model download, updates, and — only if AI cleanup is enabled — to send text to the endpoint you configured."),
-            size: 11.5,
-            color: .secondaryLabelColor
-        )
-        label.preferredMaxLayoutWidth = 600
-        row.addArrangedSubview(label)
-        return row
-    }
-
-    private func panelLabel(_ text: String,
+    func panelLabel(_ text: String,
                             size: CGFloat,
                             weight: NSFont.Weight = .regular,
                             color: NSColor = .labelColor) -> NSTextField {
@@ -1896,7 +1485,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return label
     }
 
-    private func panelButton(_ title: String,
+    func panelButton(_ title: String,
                              action: Selector,
                              enabled: Bool = true,
                              toolTip: String? = nil) -> NSButton {
@@ -1909,7 +1498,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return button
     }
 
-    private func compactIconButton(symbol: String,
+    func compactIconButton(symbol: String,
                                    accessibilityTitle: String,
                                    toolTip: String,
                                    action: Selector,
@@ -1931,19 +1520,14 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return button
     }
 
-    private func compactCard() -> NSView {
-        let card = NSView()
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 16
-        card.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.70).cgColor
-        card.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.22).cgColor
-        card.layer?.borderWidth = 1
+    func compactCard() -> NSView {
+        let card = MolvySurfaceView(fill: MolvyBrand.surface1, border: MolvyBrand.hairline, radius: 14)
         card.setContentHuggingPriority(.required, for: .vertical)
         card.setContentCompressionResistancePriority(.required, for: .vertical)
         return card
     }
 
-    private func panelSymbol(_ name: String,
+    func panelSymbol(_ name: String,
                              color: NSColor,
                              description: String?,
                              pointSize: CGFloat) -> NSImageView {
@@ -1955,7 +1539,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return view
     }
 
-    private func pin(_ view: NSView,
+    func pin(_ view: NSView,
                      inside container: NSView,
                      horizontal: CGFloat,
                      vertical: CGFloat) {
@@ -1968,20 +1552,20 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         ])
     }
 
-    private func separator() -> NSBox {
+    func separator() -> NSBox {
         let box = NSBox()
         box.boxType = .separator
         return box
     }
 
-    private func triggerModeText() -> String {
+    func triggerModeText() -> String {
         switch settings.triggerMode {
         case .hold: return t("Удерживать", "Press and hold")
         case .toggle: return t("Нажать для старта и ещё раз для остановки", "Press to start, press again to stop")
         }
     }
 
-    private func localizedCompletionBehavior(_ behavior: DictationCompletionBehavior) -> String {
+    func localizedCompletionBehavior(_ behavior: DictationCompletionBehavior) -> String {
         switch behavior {
         case .insert:
             return t("Вставить", "Insert")
@@ -1990,7 +1574,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func displayStatus(_ raw: String) -> String {
+    func displayStatus(_ raw: String) -> String {
         switch raw {
         case "ready": return t("Работает", "Running")
         case "recording", "transcribing": return t("Работает", "Running")
@@ -2003,7 +1587,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func localizedStartupStatus(_ state: AgentRuntimeState) -> String {
+    func localizedStartupStatus(_ state: AgentRuntimeState) -> String {
         switch state.modelDownloadPhase {
         case "checking", "listing":
             return t("Проверяю модель", "Checking model")
@@ -2025,7 +1609,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func localizedServiceDetail(_ state: AgentRuntimeState) -> String {
+    func localizedServiceDetail(_ state: AgentRuntimeState) -> String {
         switch state.status {
         case "ready", "recording", "transcribing":
             return t("Фоновая служба готова к диктовке.",
@@ -2112,7 +1696,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func localizedModelByteCount(_ bytes: Int64) -> String {
+    func localizedModelByteCount(_ bytes: Int64) -> String {
         let value: Double
         let unit: String
         if bytes >= 1_000_000_000 {
@@ -2129,7 +1713,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return "\(localizedModelDecimal(value, digits: digits)) \(unit)"
     }
 
-    private func localizedModelDownloadSpeed(_ bytesPerSecond: Double) -> String {
+    func localizedModelDownloadSpeed(_ bytesPerSecond: Double) -> String {
         let value: Double
         let unit: String
         if bytesPerSecond >= 1_000_000 {
@@ -2143,7 +1727,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return "\(localizedModelDecimal(value, digits: digits)) \(unit)"
     }
 
-    private func localizedModelDuration(_ seconds: Double) -> String {
+    func localizedModelDuration(_ seconds: Double) -> String {
         let rounded = max(1, Int(seconds.rounded()))
         if rounded < 60 {
             return t("\(rounded) с", "\(rounded)s")
@@ -2156,12 +1740,12 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return t("\(minutes) мин \(remainder) с", "\(minutes)m \(remainder)s")
     }
 
-    private func localizedModelDecimal(_ value: Double, digits: Int) -> String {
+    func localizedModelDecimal(_ value: Double, digits: Int) -> String {
         let result = String(format: "%.\(digits)f", value)
         return language == .russian ? result.replacingOccurrences(of: ".", with: ",") : result
     }
 
-    private func localizedModelDownloadNetworkHint(stalled: Bool) -> String {
+    func localizedModelDownloadNetworkHint(stalled: Bool) -> String {
         if stalled {
             return t("Прогресс остановился. Включите или выключите VPN, попробуйте другой VPN либо сеть.",
                      "Progress has stopped. Toggle VPN, try another VPN, or switch networks.")
@@ -2170,7 +1754,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
                  "Slow? Toggle VPN, try another VPN, or switch networks.")
     }
 
-    private func colorForStatus(_ raw: String) -> NSColor {
+    func colorForStatus(_ raw: String) -> NSColor {
         switch raw {
         case "ready", "recording", "transcribing": return MolvyBrand.success
         case "starting", "needs_permissions", "stopping": return MolvyBrand.warning
@@ -2179,7 +1763,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func permissionTitle(_ permission: Permission) -> String {
+    func permissionTitle(_ permission: Permission) -> String {
         switch permission {
         case .microphone: return t("Микрофон", "Microphone")
         case .accessibility: return t("Универсальный доступ", "Accessibility")
@@ -2187,7 +1771,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func permissionDetail(_ permission: Permission) -> String {
+    func permissionDetail(_ permission: Permission) -> String {
         switch permission {
         case .microphone:
             return t("Запись голоса только во время активной диктовки.",
@@ -2201,7 +1785,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func localizedColorName(_ color: RecordingHUDAccentColor) -> String {
+    func localizedColorName(_ color: RecordingHUDAccentColor) -> String {
         guard language == .russian else { return color.displayName }
         switch color {
         case .molvy: return "Оранжевый Molvy"
@@ -2217,7 +1801,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func localizedBackgroundName(_ style: RecordingHUDBackgroundStyle) -> String {
+    func localizedBackgroundName(_ style: RecordingHUDBackgroundStyle) -> String {
         guard language == .russian else { return style.displayName }
         switch style {
         case .system: return "Как в системе"
@@ -2226,7 +1810,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func localizedHUDSizeName(_ size: RecordingHUDSize) -> String {
+    func localizedHUDSizeName(_ size: RecordingHUDSize) -> String {
         guard language == .russian else { return size.displayName }
         switch size {
         case .compact: return "Компактная"
@@ -2235,7 +1819,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func beginServiceOperation(_ operation: ControlPanelServiceOperation) {
+    func beginServiceOperation(_ operation: ControlPanelServiceOperation) {
         guard serviceOperation == nil else { return }
         serviceOperation = operation
         let operationStartedAt = Date().timeIntervalSince1970
@@ -2280,7 +1864,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func waitForServiceResult(operation: ControlPanelServiceOperation,
+    func waitForServiceResult(operation: ControlPanelServiceOperation,
                                       startedAt: TimeInterval) async {
         for _ in 0..<80 {
             if operation == .starting, serviceOperation == nil { return }
@@ -2296,7 +1880,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    @objc private func updateButtonClicked(_ sender: NSButton) {
+    @objc func updateButtonClicked(_ sender: NSButton) {
         switch updateState {
         case .available(let release):
             beginInAppUpdate(for: release)
@@ -2307,13 +1891,13 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    @objc private func startAgentClicked(_ sender: NSButton) {
+    @objc func startAgentClicked(_ sender: NSButton) {
         settings.agentEnabled = true
         _ = settings.refreshFromDisk()
         beginServiceOperation(.starting)
     }
 
-    @objc private func restartAgentClicked(_ sender: NSButton) {
+    @objc func restartAgentClicked(_ sender: NSButton) {
         guard AgentRuntimeStateStore.read()?.status != "starting" else {
             refresh(force: true)
             return
@@ -2323,7 +1907,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         beginServiceOperation(.restarting)
     }
 
-    @objc private func stopAgentClicked(_ sender: NSButton) {
+    @objc func stopAgentClicked(_ sender: NSButton) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = t("Остановить службу диктовки?", "Stop Dictation Service?")
@@ -2337,23 +1921,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         beginServiceOperation(.stopping)
     }
 
-    @objc private func openSettingsClicked(_ sender: NSButton) {
-        selectSettingsSection(1)
-    }
-
-    @objc private func selectSection(_ sender: NSButton) {
-        selectSettingsSection(sender.tag)
-    }
-
-    private func selectSettingsSection(_ section: Int) {
-        captureAISettingsFields()
-        if settingsDraft == nil { settingsDraft = ControlPanelSettingsDraft(settings: settings) }
-        selectedSection = section
-        settingsWindow = window
-        refresh(force: true)
-    }
-
-    @objc private func recordDictationShortcutClicked(_ sender: NSButton) {
+    @objc func recordDictationShortcutClicked(_ sender: NSButton) {
         guard serviceOperation == nil,
               let kind = ControlPanelShortcutKind(rawValue: sender.tag) else { return }
         if let hotkeyRecorder {
@@ -2420,7 +1988,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    @objc private func selectInterfaceLanguage(_ sender: NSSegmentedControl) {
+    @objc func selectInterfaceLanguage(_ sender: NSSegmentedControl) {
         settings.interfaceLanguage = sender.selectedSegment == 1 ? .english : .russian
         _ = settings.refreshFromDisk()
         DistributedNotificationCenter.default().postNotificationName(
@@ -2434,28 +2002,28 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func selectPrimaryCompletionBehavior(_ sender: NSSegmentedControl) {
+    @objc func selectPrimaryCompletionBehavior(_ sender: NSSegmentedControl) {
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
         draft.primaryCompletionBehavior = sender.selectedSegment == 1 ? .insertAndEnter : .insert
         settingsDraft = draft
         refreshSettingsWindow()
     }
 
-    @objc private func toggleAlternateCompletion(_ sender: NSSwitch) {
+    @objc func toggleAlternateCompletion(_ sender: NSSwitch) {
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
         draft.alternateCompletionEnabled = sender.state == .on
         settingsDraft = draft
         refreshSettingsWindow()
     }
 
-    @objc private func toggleRemoveFinalPeriod(_ sender: NSSwitch) {
+    @objc func toggleRemoveFinalPeriod(_ sender: NSSwitch) {
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
         draft.removeFinalPeriod = sender.state == .on
         settingsDraft = draft
         refreshSettingsWindow()
     }
 
-    @objc private func selectRecordingHUDRecordingColor(_ sender: NSPopUpButton) {
+    @objc func selectRecordingHUDRecordingColor(_ sender: NSPopUpButton) {
         guard let raw = sender.selectedItem?.representedObject as? String,
               let color = RecordingHUDAccentColor(rawValue: raw) else { return }
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
@@ -2464,7 +2032,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func selectRecordingHUDTranscribingColor(_ sender: NSPopUpButton) {
+    @objc func selectRecordingHUDTranscribingColor(_ sender: NSPopUpButton) {
         guard let raw = sender.selectedItem?.representedObject as? String,
               let color = RecordingHUDAccentColor(rawValue: raw) else { return }
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
@@ -2473,7 +2041,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func selectRecordingHUDBackgroundStyle(_ sender: NSPopUpButton) {
+    @objc func selectRecordingHUDBackgroundStyle(_ sender: NSPopUpButton) {
         guard let raw = sender.selectedItem?.representedObject as? String,
               let style = RecordingHUDBackgroundStyle(rawValue: raw) else { return }
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
@@ -2482,7 +2050,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func selectEnterDelay(_ sender: NSPopUpButton) {
+    @objc func selectEnterDelay(_ sender: NSPopUpButton) {
         guard let raw = sender.selectedItem?.representedObject as? String,
               let ms = Int(raw) else { return }
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
@@ -2491,7 +2059,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func selectInputDeviceDraft(_ sender: NSPopUpButton) {
+    @objc func selectInputDeviceDraft(_ sender: NSPopUpButton) {
         guard let preference = sender.selectedItem?.representedObject as? String else { return }
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
         draft.inputDevicePreference = preference
@@ -2499,7 +2067,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func chooseAudioFileOutputDirectoryClicked(_ sender: NSButton) {
+    @objc func chooseAudioFileOutputDirectoryClicked(_ sender: NSButton) {
         guard let settingsWindow else { return }
         let draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
         let panel = NSOpenPanel()
@@ -2526,7 +2094,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    @objc private func selectRecordingHUDSize(_ sender: NSPopUpButton) {
+    @objc func selectRecordingHUDSize(_ sender: NSPopUpButton) {
         guard let raw = sender.selectedItem?.representedObject as? String,
               let size = RecordingHUDSize(rawValue: raw) else { return }
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
@@ -2535,20 +2103,14 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func discardSettingsClicked(_ sender: NSButton) {
-        settingsDraft = ControlPanelSettingsDraft(settings: settings)
-        pendingAIKey = ""
-        refreshSettingsWindow(captureFields: false)
-    }
-
-    @objc private func toggleAICleanupDraft(_ sender: NSSwitch) {
+    @objc func toggleAICleanupDraft(_ sender: NSSwitch) {
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
         draft.aiCleanupEnabled = sender.state == .on
         settingsDraft = draft
         refreshSettingsWindow()
     }
 
-    @objc private func aiCleanupBaseURLChanged(_ sender: NSTextField) {
+    @objc func aiCleanupBaseURLChanged(_ sender: NSTextField) {
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
         draft.aiCleanupBaseURL = sender.stringValue
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2556,7 +2118,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func aiCleanupModelChanged(_ sender: NSTextField) {
+    @objc func aiCleanupModelChanged(_ sender: NSTextField) {
         var draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
         draft.aiCleanupModel = sender.stringValue
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2564,7 +2126,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refreshSettingsWindow()
     }
 
-    @objc private func saveAIKeyClicked(_ sender: NSButton) {
+    @objc func saveAIKeyClicked(_ sender: NSButton) {
         captureAISettingsFields()
         let key = pendingAIKey
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2581,7 +2143,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    @objc private func removeAIKeyClicked(_ sender: NSButton) {
+    @objc func removeAIKeyClicked(_ sender: NSButton) {
         captureAISettingsFields()
         do {
             try AIKeyStore.delete()
@@ -2607,7 +2169,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    @objc private func testAICleanupConnectionClicked(_ sender: NSButton) {
+    @objc func testAICleanupConnectionClicked(_ sender: NSButton) {
         captureAISettingsFields()
         let draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
         guard let key = AIKeyStore.read() else {
@@ -2642,7 +2204,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func aiCleanupProbeErrorMessage(_ error: AICleanupError) -> String {
+    func aiCleanupProbeErrorMessage(_ error: AICleanupError) -> String {
         switch error {
         case .noAPIKey:
             return t("API-ключ не сохранён.", "No API key is stored.")
@@ -2663,24 +2225,31 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    @objc private func openAIProviderDocsClicked(_ sender: NSButton) {
+    @objc func openAIProviderDocsClicked(_ sender: NSButton) {
         if let url = URL(string: "https://console.groq.com/keys") {
             NSWorkspace.shared.open(url)
         }
     }
 
-    @objc private func saveSettingsClicked(_ sender: NSButton) {
-        captureAISettingsFields()
+    /// Settings apply as soon as they change (no Save button). Coalesces bursts of edits.
+    func scheduleAutosave() {
+        guard !autosaveScheduled else { return }
+        autosaveScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self else { return }
+            self.autosaveScheduled = false
+            self.applySettingsDraft()
+        }
+    }
+
+    /// Writes the draft to preferences and tells the agent. Waits while dictation is running.
+    func applySettingsDraft() {
         guard let draft = settingsDraft,
+              draft != ControlPanelSettingsDraft(settings: settings),
               settingsValidationMessage(draft) == nil else { return }
         let agentState = AgentRuntimeStateStore.read()
-        guard agentState?.isRecording != true,
-              agentState?.isTranscribing != true else {
-            showError(
-                title: t("Диктовка ещё не завершена", "Dictation Is Still Active"),
-                detail: t("Завершите запись или распознавание, затем сохраните настройки.",
-                          "Finish recording or transcription, then save the settings.")
-            )
+        if agentState?.isRecording == true || agentState?.isTranscribing == true {
+            scheduleAutosave()
             return
         }
         settings.setConfiguredHotkey(draft.dictationHotkey)
@@ -2689,7 +2258,8 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         settings.primaryCompletionBehavior = draft.primaryCompletionBehavior
         settings.alternateCompletionEnabled = draft.alternateCompletionEnabled
         settings.enterDelayMilliseconds = draft.enterDelayMilliseconds
-        settings.aiCleanupEnabled = draft.aiCleanupEnabled
+        // AI cleanup turns on only once a key is stored; until then the toggle stays a draft.
+        settings.aiCleanupEnabled = draft.aiCleanupEnabled && AIKeyStore.read() != nil
         settings.aiCleanupBaseURL = draft.aiCleanupBaseURL
         settings.aiCleanupModel = draft.aiCleanupModel
         settings.inputDevice = draft.inputDevicePreference
@@ -2705,21 +2275,20 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         settings.removeFillerWords = draft.removeFillerWords
         settings.showRecordingWaveform = draft.showRecordingWaveform
         settings.speechModelProfile = draft.speechModelProfile
-        settings.agentEnabled = true
         _ = settings.refreshFromDisk()
-        settingsDraft = ControlPanelSettingsDraft(settings: settings)
+        notifySettingsChanged()
+    }
+
+    func notifySettingsChanged() {
         DistributedNotificationCenter.default().postNotificationName(
             SETTINGS_CHANGED_NOTIFICATION,
             object: nil,
             userInfo: nil,
             deliverImmediately: true
         )
-        lastRenderFingerprint = ""
-        refresh(force: true)
-        refreshSettingsWindow()
     }
 
-    private func captureAISettingsFields() {
+    func captureAISettingsFields() {
         guard var draft = settingsDraft else { return }
         if let aiBaseURLField {
             draft.aiCleanupBaseURL = aiBaseURLField.stringValue
@@ -2735,7 +2304,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         settingsDraft = draft
     }
 
-    private func refreshSettingsWindow(captureFields: Bool = true) {
+    func refreshSettingsWindow(captureFields: Bool = true) {
         guard let settingsWindow else { return }
         let previousOffset = settingsScrollView?.contentView.bounds.origin.y ?? 0
         if captureFields {
@@ -2751,7 +2320,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    @objc private func resetPermissionsClicked(_ sender: NSButton) {
+    @objc func resetPermissionsClicked(_ sender: NSButton) {
         guard serviceOperation == nil else { return }
         let runtime = AgentRuntimeStateStore.read()
         guard runtime?.isRecording != true,
@@ -2806,7 +2375,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    @objc private func grantPermissionClicked(_ sender: NSButton) {
+    @objc func grantPermissionClicked(_ sender: NSButton) {
         guard Permission.allCases.indices.contains(sender.tag) else { return }
         let permission = Permission.allCases[sender.tag]
         if Permissions.isGranted(permission) {
@@ -2825,7 +2394,7 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         refresh(force: true)
     }
 
-    private func showError(title: String, detail: String) {
+    func showError(title: String, detail: String) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
