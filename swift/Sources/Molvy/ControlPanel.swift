@@ -888,12 +888,13 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         keyRow.spacing = 8
         let keyField = NSSecureTextField()
         keyField.stringValue = pendingAIKey
+        let boundHost = hasKey ? AIKeyStore.boundHost() : nil
         keyField.placeholderString = hasKey
-            ? t("•••• сохранён", "•••• saved")
+            ? (boundHost.map { t("•••• для \($0)", "•••• for \($0)") } ?? t("•••• сохранён", "•••• saved"))
             : t("API-ключ", "API key")
         keyField.font = .systemFont(ofSize: 12)
-        keyField.toolTip = t("Ключ хранится только в Связке ключей macOS.",
-                             "The key is stored only in the macOS Keychain.")
+        keyField.toolTip = t("Ключ хранится только в Связке ключей macOS и отправляется только на сервер, для которого сохранён.",
+                             "The key is stored only in the macOS Keychain and is sent only to the server it was saved for.")
         keyField.widthAnchor.constraint(equalToConstant: 200).isActive = true
         aiKeyField = keyField
         keyRow.addArrangedSubview(keyField)
@@ -2005,8 +2006,15 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         let key = pendingAIKey
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
+        let draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
+        guard let host = AIKeyStore.host(ofBaseURL: draft.aiCleanupBaseURL) else {
+            showError(title: t("Неверный адрес сервера", "Invalid server address"),
+                      detail: t("Укажите HTTPS-адрес сервера, затем сохраните ключ — он будет работать только с этим сервером.",
+                                "Enter the server’s HTTPS address first; the key will only be sent to that server."))
+            return
+        }
         do {
-            try AIKeyStore.write(key)
+            try AIKeyStore.write(key, host: host)
             pendingAIKey = ""
             refreshSettingsWindow(captureFields: false)
         } catch {
@@ -2046,10 +2054,21 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
     @objc func testAICleanupConnectionClicked(_ sender: NSButton) {
         captureAISettingsFields()
         let draft = settingsDraft ?? ControlPanelSettingsDraft(settings: settings)
-        guard let key = AIKeyStore.read() else {
+        let key: String
+        switch AIKeyStore.read(forBaseURL: draft.aiCleanupBaseURL) {
+        case .key(let stored):
+            key = stored
+        case .none:
             showError(
                 title: t("Нет API-ключа", "No API Key"),
                 detail: t("Сначала сохраните API-ключ.", "Save an API key first.")
+            )
+            return
+        case .boundToOtherHost(let host):
+            showError(
+                title: t("Ключ сохранён для другого сервера", "Key saved for another server"),
+                detail: t("Ключ привязан к \(host). Чтобы отправлять его на новый адрес, введите ключ заново.",
+                          "The key is bound to \(host). Enter it again to use it with the new address.")
             )
             return
         }
@@ -2082,6 +2101,9 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         switch error {
         case .noAPIKey:
             return t("API-ключ не сохранён.", "No API key is stored.")
+        case .keyBoundToOtherHost(let host):
+            return t("Ключ привязан к \(host). Введите его заново для нового адреса.",
+                     "The key is bound to \(host). Enter it again for the new address.")
         case .network(let underlying):
             return t("Ошибка сети: \(underlying.localizedDescription)",
                      "Network error: \(underlying.localizedDescription)")

@@ -89,6 +89,16 @@ molvy_install_bundle() {
         backup="$backup_dir/Molvy-$(date +%Y%m%d-%H%M%S)-$$-$RANDOM.zip"
         if ! ditto -c -k --sequesterRsrc --keepParent "$app" "$backup"; then rm -rf "$transaction"; return 1; fi
         printf 'Backup: %s\n' "$backup"
+        # The default backup folder keeps the five newest; a folder chosen with
+        # MOLVY_BACKUP_DIR (development installs) is left alone.
+        if [[ -z "${MOLVY_BACKUP_DIR:-}" ]]; then
+            local backups=() old
+            while IFS= read -r -d '' old; do backups+=("$old"); done \
+                < <(find "$backup_dir" -maxdepth 1 -name 'Molvy-*.zip' -type f -print0)
+            if (( ${#backups[@]} > 5 )); then
+                ls -t "${backups[@]}" | tail -n +6 | while IFS= read -r old; do rm -f "$old"; done
+            fi
+        fi
     fi
     molvy_stop "$app" || { rm -rf "$transaction"; return 1; }
     if [[ -e "$app" ]] && ! mv "$app" "$previous"; then rm -rf "$transaction"; return 1; fi
@@ -108,19 +118,30 @@ molvy_install_bundle() {
 }
 
 if [[ "${MOLVY_LIBRARY_ONLY:-0}" == 1 ]]; then return 0; fi
-REPOSITORY="${MOLVY_REPOSITORY:-Vasya2004/Molvy}"
-VERSION="${MOLVY_VERSION:-0.3.6}"
-APP_PATH="$(molvy_app_path)"
-[[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || { molvy_fail 'Apple Silicon macOS required.'; exit 1; }
-[[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ]] || exit 1
-ARCHIVE_URL="${MOLVY_ARCHIVE_URL:-https://github.com/$REPOSITORY/releases/download/v$VERSION/Molvy.zip}"
-CHECKSUM_URL="${MOLVY_CHECKSUM_URL:-$ARCHIVE_URL.sha256}"
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/molvy-install.XXXXXX")"
-trap 'rm -rf "$WORK_DIR"' EXIT
-curl --fail --location --show-error --max-filesize 67108864 --retry 3 "$ARCHIVE_URL" -o "$WORK_DIR/Molvy.zip"
-EXPECTED_SHA="$(curl --fail --location --show-error --max-filesize 4096 "$CHECKSUM_URL" | awk 'NR == 1 {print $1}')"
-[[ "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]] || exit 1
-[[ "$(shasum -a 256 "$WORK_DIR/Molvy.zip" | awk '{print $1}')" == "$EXPECTED_SHA" ]] || { molvy_fail 'Checksum mismatch.'; exit 1; }
-ditto -x -k "$WORK_DIR/Molvy.zip" "$WORK_DIR/unpacked"
-molvy_install_bundle "$WORK_DIR/unpacked/Molvy.app" "$APP_PATH" "$VERSION"
-molvy_retire_legacy
+
+# Everything runs from one function called on the last line, so a download cut off
+# midway (curl | bash) defines nothing and executes nothing.
+molvy_main() {
+    local REPOSITORY VERSION APP_PATH ARCHIVE_URL CHECKSUM_URL PROTOCOLS EXPECTED_SHA
+    REPOSITORY="${MOLVY_REPOSITORY:-Vasya2004/Molvy}"
+    VERSION="${MOLVY_VERSION:-0.3.6}"
+    APP_PATH="$(molvy_app_path)"
+    [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || { molvy_fail 'Apple Silicon macOS required.'; exit 1; }
+    [[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ]] || exit 1
+    ARCHIVE_URL="${MOLVY_ARCHIVE_URL:-https://github.com/$REPOSITORY/releases/download/v$VERSION/Molvy.zip}"
+    CHECKSUM_URL="${MOLVY_CHECKSUM_URL:-$ARCHIVE_URL.sha256}"
+    # Downloads go over HTTPS only; file:// is allowed for the CI installer test that sets the URLs.
+    PROTOCOLS="=https"
+    [[ -n "${MOLVY_ARCHIVE_URL:-}" ]] && PROTOCOLS="=https,file"
+    WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/molvy-install.XXXXXX")"
+    trap 'rm -rf "${WORK_DIR:-}"' EXIT
+    curl --proto "$PROTOCOLS" --proto-redir "$PROTOCOLS" --fail --location --show-error --max-filesize 67108864 --retry 3 "$ARCHIVE_URL" -o "$WORK_DIR/Molvy.zip"
+    EXPECTED_SHA="$(curl --proto "$PROTOCOLS" --proto-redir "$PROTOCOLS" --fail --location --show-error --max-filesize 4096 "$CHECKSUM_URL" | awk 'NR == 1 {print $1}')"
+    [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]] || exit 1
+    [[ "$(shasum -a 256 "$WORK_DIR/Molvy.zip" | awk '{print $1}')" == "$EXPECTED_SHA" ]] || { molvy_fail 'Checksum mismatch.'; exit 1; }
+    ditto -x -k "$WORK_DIR/Molvy.zip" "$WORK_DIR/unpacked"
+    molvy_install_bundle "$WORK_DIR/unpacked/Molvy.app" "$APP_PATH" "$VERSION"
+    molvy_retire_legacy
+}
+
+molvy_main "$@"

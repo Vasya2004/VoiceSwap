@@ -6436,6 +6436,8 @@ enum AICleanupSettings {
 enum AICleanupError: LocalizedError {
     /// No API key is stored in the Keychain.
     case noAPIKey
+    /// The stored key was saved for another server; it is never sent to a different host.
+    case keyBoundToOtherHost(String)
     /// The HTTPS request itself failed (offline, DNS, timeout).
     case network(Error)
     /// The endpoint answered with a non-2xx status.
@@ -6451,6 +6453,8 @@ enum AICleanupError: LocalizedError {
         switch self {
         case .noAPIKey:
             return "no API key stored"
+        case .keyBoundToOtherHost(let host):
+            return "the API key was saved for \(host); enter it again for the new address"
         case .network(let error):
             return "network error: \(error.localizedDescription)"
         case .httpStatus(let code):
@@ -6527,8 +6531,11 @@ enum AICleanupService {
     /// fall back to the pre-AI transcript.
     static func clean(text: String, language: DictationLanguage) async throws -> String {
         let settings = Settings.shared
-        guard let apiKey = AIKeyStore.read(), !apiKey.isEmpty else {
-            throw AICleanupError.noAPIKey
+        let apiKey: String
+        switch AIKeyStore.read(forBaseURL: settings.aiCleanupBaseURL) {
+        case .key(let key): apiKey = key
+        case .none: throw AICleanupError.noAPIKey
+        case .boundToOtherHost(let host): throw AICleanupError.keyBoundToOtherHost(host)
         }
         guard let base = normalizedBaseURL(settings.aiCleanupBaseURL),
               let url = URL(string: base + "/chat/completions") else {
@@ -6818,15 +6825,56 @@ enum AIKeyStore {
         ]
     }
 
+    enum Lookup: Equatable {
+        case key(String)
+        case none
+        case boundToOtherHost(String)
+    }
+
+    /// Host a base URL points at, lowercased; the key is bound to it.
+    static func host(ofBaseURL baseURL: String) -> String? {
+        AICleanupService.normalizedBaseURL(baseURL)
+            .flatMap { URL(string: $0)?.host?.lowercased() }
+    }
+
+    /// Whether any key is stored (for the settings UI).
     static func read() -> String? {
         if let key = read(service: service) { return key }
         guard let legacyKey = read(service: legacyService) else { return nil }
         do {
-            try write(legacyKey)
+            try write(legacyKey, host: nil)
+            // The copy under the old SuperDictate/VoiceSwap service is no longer needed.
+            SecItemDelete(query(service: legacyService) as CFDictionary)
         } catch {
             log("AIKeyStore: legacy key migration failed: \(error.localizedDescription)")
         }
         return legacyKey
+    }
+
+    /// The host the stored key is bound to, if any.
+    static func boundHost() -> String? {
+        var query = baseQuery
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let attributes = item as? [String: Any],
+              let comment = attributes[kSecAttrComment as String] as? String,
+              !comment.isEmpty else { return nil }
+        return comment
+    }
+
+    /// The key for requests to `baseURL`. A key saved before binding existed is bound
+    /// to the address in use the first time it is read; after that a changed address
+    /// needs the key to be entered again, so a rewritten setting cannot send it elsewhere.
+    static func read(forBaseURL baseURL: String) -> Lookup {
+        guard let key = read(), !key.isEmpty else { return .none }
+        guard let target = host(ofBaseURL: baseURL) else { return .none }
+        guard let bound = boundHost() else {
+            try? write(key, host: target)
+            return .key(key)
+        }
+        return bound == target ? .key(key) : .boundToOtherHost(bound)
     }
 
     private static func read(service: String) -> String? {
@@ -6843,15 +6891,17 @@ enum AIKeyStore {
         return key
     }
 
-    static func write(_ key: String) throws {
+    static func write(_ key: String, host: String?) throws {
         let data = Data(key.utf8)
         var query = baseQuery
+        var attributes: [String: Any] = [kSecValueData as String: data]
+        if let host { attributes[kSecAttrComment as String] = host }
         let status: OSStatus
         if read(service: service) != nil {
-            status = SecItemUpdate(query as CFDictionary,
-                                   [kSecValueData as String: data] as CFDictionary)
+            status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         } else {
-            query[kSecValueData as String] = data
+            query.merge(attributes) { _, new in new }
+            query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             status = SecItemAdd(query as CFDictionary, nil)
         }
         guard status == errSecSuccess else {

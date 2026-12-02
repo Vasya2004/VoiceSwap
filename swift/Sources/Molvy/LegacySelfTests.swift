@@ -1504,9 +1504,15 @@ enum MolvySelfTest {
         settings.recentTranscriptEntries = []
         try expect(FileManager.default.fileExists(atPath: url.path), equals: false, "empty history removes the file")
 
-        // Key tracking resets after a disabled event tap, toggle state survives.
-        var state = HotkeyTransitionState()
-        state.resetKeyTracking()
+        // The AI key is bound to the host of the configured address.
+        try expect(AIKeyStore.host(ofBaseURL: "https://API.Groq.com/openai/v1"), equals: Optional("api.groq.com"),
+                   "key host is the lowercased host of the base URL")
+        try expect(AIKeyStore.host(ofBaseURL: "not a url"), equals: String?.none, "invalid address has no host")
+
+        // Clipboard markers keep dictations out of clipboard managers.
+        let item = NSPasteboardItem()
+        PasteboardMarker.mark(item)
+        try expect(item.types.contains(PasteboardMarker.transient), equals: true, "dictation is transient")
 
         // Recovery attempts are counted on the file.
         let journal = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("molvy-attempt-\(UUID().uuidString)")

@@ -10,7 +10,7 @@ plutil -lint swift/Info.plist entitlements.plist
 python3 -m py_compile scripts/test-download.py && rm -rf scripts/__pycache__
 
 app_version="$(plutil -extract CFBundleShortVersionString raw -o - swift/Info.plist)"
-installer_version="$(sed -n 's/^VERSION="${MOLVY_VERSION:-\([^}]*\)}"$/\1/p' install-molvy.sh)"
+installer_version="$(sed -n 's/^ *VERSION="${MOLVY_VERSION:-\([^}]*\)}"$/\1/p' install-molvy.sh)"
 [[ -n "$installer_version" && "$app_version" == "$installer_version" ]] || {
     printf 'Version mismatch: Info.plist=%s install-molvy.sh=%s\n' "$app_version" "$installer_version" >&2
     exit 1
