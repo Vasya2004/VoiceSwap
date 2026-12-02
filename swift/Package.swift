@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
 //
-// SuperDictate — a Swift push-to-talk dictation app
+// Molvy — a Swift push-to-talk dictation app
 // for macOS Apple Silicon. Native AppKit / AVFoundation, FluidAudio
 // driving Parakeet TDT v3 on the Apple Neural Engine. macOS 14
 // (Sonoma) minimum. The Hardened Runtime microphone entitlement
@@ -13,12 +13,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Parakey",
+    name: "Molvy",
     platforms: [
         .macOS("14.0"),
     ],
     products: [
-        .executable(name: "Parakey", targets: ["Parakey"]),
+        .executable(name: "Molvy", targets: ["Molvy"]),
     ],
     dependencies: [
         .package(url: "https://github.com/FluidInference/FluidAudio.git",
@@ -28,14 +28,14 @@ let package = Package(
                  revision: "1bbc57cb7fe6410248a685b1c5a3c6d56adc2ed4"),
     ],
     targets: [
-        .target(name: "VoiceSwapCore"),
-        .target(name: "VoiceSwapChecks", dependencies: ["VoiceSwapCore"], path: "Tests/Checks"),
-        .executableTarget(name: "VoiceSwapCoreChecks", dependencies: ["VoiceSwapChecks"]),
-        .testTarget(name: "VoiceSwapCoreTests", dependencies: ["VoiceSwapChecks"]),
+        .target(name: "MolvyCore"),
+        .target(name: "MolvyChecks", dependencies: ["MolvyCore"], path: "Tests/Checks"),
+        .executableTarget(name: "MolvyCoreChecks", dependencies: ["MolvyChecks"]),
+        .testTarget(name: "MolvyCoreTests", dependencies: ["MolvyChecks"]),
         .executableTarget(
-            name: "Parakey",
+            name: "Molvy",
             dependencies: [
-                "VoiceSwapCore",
+                "MolvyCore",
                 .product(name: "FluidAudio", package: "FluidAudio"),
                 .product(name: "WhisperKit", package: "WhisperKit"),
             ]

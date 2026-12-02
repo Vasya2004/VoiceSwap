@@ -4,7 +4,7 @@ import AVFoundation
 import ApplicationServices
 import CryptoKit
 import FluidAudio
-import VoiceSwapCore
+import MolvyCore
 import UniformTypeIdentifiers
 
 // MARK: - Update check
@@ -55,18 +55,18 @@ enum UpdateCheckFailure: Error, Equatable, Sendable {
 func manualUpdateCheckFailureText(_ failure: UpdateCheckFailure) -> String {
     switch failure {
     case .network:
-        return "VoiceSwap couldn't reach GitHub. Check your internet connection and try again."
+        return "Molvy couldn't reach GitHub. Check your internet connection and try again."
     case .httpStatus(403):
         return "GitHub declined the update check (HTTP 403). This is usually temporary rate limiting — try again in a few minutes."
     case .httpStatus(let code):
         return "GitHub returned an error (HTTP \(code)). Try again later."
     case .unexpectedResponse:
-        return "GitHub returned a response VoiceSwap couldn't read. Try again later, or check the releases page on GitHub directly."
+        return "GitHub returned a response Molvy couldn't read. Try again later, or check the releases page on GitHub directly."
     }
 }
 
 enum UpdateCheck {
-    private static let githubReleaseURLPathPrefix = "/Vasya2004/VoiceSwap/releases/tag/"
+    private static let githubReleaseURLPathPrefix = "/Vasya2004/Molvy/releases/tag/"
     static let maxReleaseResponseBytes = 512 * 1024
 
     static func fetchLatest() async -> Result<GitHubRelease, UpdateCheckFailure> {
@@ -75,7 +75,7 @@ enum UpdateCheck {
         // The privacy docs promise exactly this fixed token — no
         // version, device, or user identifiers. Must stay in sync with
         // docs/privacy/network-calls.json.
-        req.setValue("superdictate-update-check", forHTTPHeaderField: "User-Agent")
+        req.setValue("molvy-update-check", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 10
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -154,18 +154,18 @@ enum UpdateCheck {
     }
 }
 
-struct SuperDictateUpdateManifest: Decodable, Equatable, Sendable {
+struct MolvyUpdateManifest: Decodable, Equatable, Sendable {
     let version: String
     let sha256: String
 }
 
-struct PreparedSuperDictateUpdate: Sendable {
+struct PreparedMolvyUpdate: Sendable {
     let version: String
     let workDirectory: URL
     let stagedAppURL: URL
 }
 
-enum SuperDictateUpdateInstallerError: LocalizedError, Equatable, Sendable {
+enum MolvyUpdateInstallerError: LocalizedError, Equatable, Sendable {
     case network
     case httpStatus(Int)
     case invalidManifest
@@ -198,7 +198,7 @@ enum SuperDictateUpdateInstallerError: LocalizedError, Equatable, Sendable {
             case .invalidBundle(let detail):
                 return "The new application failed verification: \(detail)"
             case .appNotWritable:
-                return "VoiceSwap cannot replace the application in Applications. Run the regular installer once."
+                return "Molvy cannot replace the application in Applications. Run the regular installer once."
             }
         }
         switch self {
@@ -219,36 +219,36 @@ enum SuperDictateUpdateInstallerError: LocalizedError, Equatable, Sendable {
         case .invalidBundle(let detail):
             return "Проверка нового приложения не пройдена: \(detail)"
         case .appNotWritable:
-            return "VoiceSwap не может заменить приложение в папке Applications. Запустите обычный установщик один раз."
+            return "Molvy не может заменить приложение в папке Applications. Запустите обычный установщик один раз."
         }
     }
 }
 
-enum SuperDictateUpdateInstaller {
+enum MolvyUpdateInstaller {
     private static let manifestMaxBytes = 16 * 1024
 
-    static func fetchManifest(expectedVersion: String) async throws -> SuperDictateUpdateManifest {
-        var request = URLRequest(url: URL(string: "https://github.com/Vasya2004/VoiceSwap/releases/download/v\(expectedVersion)/update.json")!)
-        request.setValue("voiceswap-in-app-update", forHTTPHeaderField: "User-Agent")
+    static func fetchManifest(expectedVersion: String) async throws -> MolvyUpdateManifest {
+        var request = URLRequest(url: URL(string: "https://github.com/Vasya2004/Molvy/releases/download/v\(expectedVersion)/update.json")!)
+        request.setValue("molvy-in-app-update", forHTTPHeaderField: "User-Agent")
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         request.timeoutInterval = 15
         let (data, response) = try await fetch(request: request, maxBytes: manifestMaxBytes)
         guard (200..<300).contains(response.statusCode) else {
-            throw SuperDictateUpdateInstallerError.httpStatus(response.statusCode)
+            throw MolvyUpdateInstallerError.httpStatus(response.statusCode)
         }
         return try parseManifest(data, expectedVersion: expectedVersion)
     }
 
     static func parseManifest(_ data: Data,
-                              expectedVersion: String) throws -> SuperDictateUpdateManifest {
-        guard let manifest = try? JSONDecoder().decode(SuperDictateUpdateManifest.self, from: data),
+                              expectedVersion: String) throws -> MolvyUpdateManifest {
+        guard let manifest = try? JSONDecoder().decode(MolvyUpdateManifest.self, from: data),
               UpdateCheck.normalizedReleaseVersion(from: manifest.version) == manifest.version,
               manifest.sha256.count == 64,
               manifest.sha256.allSatisfy({ $0.isHexDigit }) else {
-            throw SuperDictateUpdateInstallerError.invalidManifest
+            throw MolvyUpdateInstallerError.invalidManifest
         }
         guard manifest.version == expectedVersion else {
-            throw SuperDictateUpdateInstallerError.manifestVersionMismatch(
+            throw MolvyUpdateInstallerError.manifestVersionMismatch(
                 expected: expectedVersion,
                 actual: manifest.version
             )
@@ -256,18 +256,18 @@ enum SuperDictateUpdateInstaller {
         return manifest
     }
 
-    static func prepare(manifest: SuperDictateUpdateManifest) async throws -> PreparedSuperDictateUpdate {
+    static func prepare(manifest: MolvyUpdateManifest) async throws -> PreparedMolvyUpdate {
         guard appCanBeReplaced(at: Bundle.main.bundleURL) else {
-            throw SuperDictateUpdateInstallerError.appNotWritable
+            throw MolvyUpdateInstallerError.appNotWritable
         }
 
-        let archiveURL = URL(string: "https://github.com/Vasya2004/VoiceSwap/releases/download/v\(manifest.version)/VoiceSwap.zip")!
+        let archiveURL = URL(string: "https://github.com/Vasya2004/Molvy/releases/download/v\(manifest.version)/Molvy.zip")!
         var request = URLRequest(url: archiveURL)
-        request.setValue("voiceswap-in-app-update", forHTTPHeaderField: "User-Agent")
+        request.setValue("molvy-in-app-update", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 60
         let workDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("VoiceSwap-update-\(UUID().uuidString)", isDirectory: true)
-        let archiveFile = workDirectory.appendingPathComponent("VoiceSwap.zip")
+            .appendingPathComponent("Molvy-update-\(UUID().uuidString)", isDirectory: true)
+        let archiveFile = workDirectory.appendingPathComponent("Molvy.zip")
         let extractedDirectory = workDirectory.appendingPathComponent("release", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: extractedDirectory,
@@ -275,7 +275,7 @@ enum SuperDictateUpdateInstaller {
                                                     attributes: [.posixPermissions: 0o700])
             let response = try await streamDownload(request: request, maxBytes: UPDATE_ARCHIVE_MAX_BYTES, to: archiveFile)
             guard (200..<300).contains(response.statusCode) else {
-                throw SuperDictateUpdateInstallerError.httpStatus(response.statusCode)
+                throw MolvyUpdateInstallerError.httpStatus(response.statusCode)
             }
             let handle = try FileHandle(forReadingFrom: archiveFile)
             defer { try? handle.close() }
@@ -283,7 +283,7 @@ enum SuperDictateUpdateInstaller {
             while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty { hasher.update(data: chunk) }
             let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
             guard digest.caseInsensitiveCompare(manifest.sha256) == .orderedSame else {
-                throw SuperDictateUpdateInstallerError.checksumMismatch
+                throw MolvyUpdateInstallerError.checksumMismatch
             }
         } catch {
             try? FileManager.default.removeItem(at: workDirectory)
@@ -291,26 +291,26 @@ enum SuperDictateUpdateInstaller {
         }
 
         let extraction = await Task.detached(priority: .userInitiated) {
-            SuperDictateAgentService.run("/usr/bin/ditto",
+            MolvyAgentService.run("/usr/bin/ditto",
                                          ["-x", "-k", archiveFile.path, extractedDirectory.path])
         }.value
         guard extraction.status == 0 else {
             try? FileManager.default.removeItem(at: workDirectory)
-            throw SuperDictateUpdateInstallerError.extractionFailed(extraction.output)
+            throw MolvyUpdateInstallerError.extractionFailed(extraction.output)
         }
 
-        let stagedAppURL = extractedDirectory.appendingPathComponent("VoiceSwap.app",
+        let stagedAppURL = extractedDirectory.appendingPathComponent("Molvy.app",
                                                                       isDirectory: true)
         do {
             try validateApp(at: stagedAppURL, expectedVersion: manifest.version)
-        } catch let error as SuperDictateUpdateInstallerError {
+        } catch let error as MolvyUpdateInstallerError {
             try? FileManager.default.removeItem(at: workDirectory)
             throw error
         } catch {
             try? FileManager.default.removeItem(at: workDirectory)
-            throw SuperDictateUpdateInstallerError.invalidBundle(error.localizedDescription)
+            throw MolvyUpdateInstallerError.invalidBundle(error.localizedDescription)
         }
-        return PreparedSuperDictateUpdate(version: manifest.version,
+        return PreparedMolvyUpdate(version: manifest.version,
                                           workDirectory: workDirectory,
                                           stagedAppURL: stagedAppURL)
     }
@@ -326,16 +326,16 @@ enum SuperDictateUpdateInstaller {
     static func validateApp(at appURL: URL, expectedVersion: String) throws {
         let fileManager = FileManager.default
         let infoURL = appURL.appendingPathComponent("Contents/Info.plist")
-        let executableURL = appURL.appendingPathComponent("Contents/MacOS/SuperDictate")
-        guard appURL.lastPathComponent == "VoiceSwap.app",
+        let executableURL = appURL.appendingPathComponent("Contents/MacOS/Molvy")
+        guard appURL.lastPathComponent == "Molvy.app",
               fileManager.fileExists(atPath: infoURL.path),
               fileManager.isExecutableFile(atPath: executableURL.path),
               let infoData = try? Data(contentsOf: infoURL),
               let info = try? PropertyListSerialization.propertyList(from: infoData,
                                                                      format: nil) as? [String: Any],
-              info["CFBundleIdentifier"] as? String == "com.vasya2004.voiceswap",
+              info["CFBundleIdentifier"] as? String == "app.molvy.mac",
               info["CFBundleShortVersionString"] as? String == expectedVersion else {
-            throw SuperDictateUpdateInstallerError.invalidBundle("неверный идентификатор или версия")
+            throw MolvyUpdateInstallerError.invalidBundle("неверный идентификатор или версия")
         }
 
         if let enumerator = fileManager.enumerator(at: appURL,
@@ -343,15 +343,15 @@ enum SuperDictateUpdateInstaller {
                                                    options: []) {
             for case let itemURL as URL in enumerator {
                 if (try? itemURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
-                    throw SuperDictateUpdateInstallerError.invalidBundle("архив содержит символическую ссылку")
+                    throw MolvyUpdateInstallerError.invalidBundle("архив содержит символическую ссылку")
                 }
             }
         }
 
-        let signature = SuperDictateAgentService.run("/usr/bin/codesign",
+        let signature = MolvyAgentService.run("/usr/bin/codesign",
                                                       ["--verify", "--deep", "--strict", appURL.path])
         guard signature.status == 0 else {
-            throw SuperDictateUpdateInstallerError.invalidBundle("codesign: \(signature.output)")
+            throw MolvyUpdateInstallerError.invalidBundle("codesign: \(signature.output)")
         }
     }
 
@@ -363,12 +363,12 @@ enum SuperDictateUpdateInstaller {
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else { throw SuperDictateUpdateInstallerError.network }
-        guard (200..<300).contains(http.statusCode) else { throw SuperDictateUpdateInstallerError.httpStatus(http.statusCode) }
-        guard response.expectedContentLength <= Int64(maxBytes) else { throw SuperDictateUpdateInstallerError.archiveTooLarge }
+        guard let http = response as? HTTPURLResponse else { throw MolvyUpdateInstallerError.network }
+        guard (200..<300).contains(http.statusCode) else { throw MolvyUpdateInstallerError.httpStatus(http.statusCode) }
+        guard response.expectedContentLength <= Int64(maxBytes) else { throw MolvyUpdateInstallerError.archiveTooLarge }
         guard FileManager.default.createFile(atPath: destination.path, contents: nil,
                                              attributes: [.posixPermissions: 0o600]) else {
-            throw SuperDictateUpdateInstallerError.extractionFailed("Cannot create download file")
+            throw MolvyUpdateInstallerError.extractionFailed("Cannot create download file")
         }
         let file = try FileHandle(forWritingTo: destination)
         var succeeded = false
@@ -381,7 +381,7 @@ enum SuperDictateUpdateInstaller {
         chunk.reserveCapacity(65536)
         for try await byte in bytes {
             do { try budget.accept(1) }
-            catch { throw SuperDictateUpdateInstallerError.archiveTooLarge }
+            catch { throw MolvyUpdateInstallerError.archiveTooLarge }
             chunk.append(byte)
             if chunk.count == 65536 {
                 try Task.checkCancellation()
@@ -395,7 +395,7 @@ enum SuperDictateUpdateInstaller {
     }
 
     private static func fetch(request: URLRequest, maxBytes: Int) async throws -> (Data, HTTPURLResponse) {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("voiceswap-manifest-\(UUID().uuidString)")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("molvy-manifest-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
         let response = try await streamDownload(request: request, maxBytes: maxBytes, to: file)
         return (try Data(contentsOf: file), response)
@@ -466,7 +466,7 @@ func updateHelperScript(pid: pid_t,
     STATE_PATH=\#(shellSingleQuoted(statePath))
     APP_PATH=\#(shellSingleQuoted(appPath))
     RELEASES_PAGE=\#(shellSingleQuoted(releasesPageURL))
-    PARAKEY_PID=\#(pid)
+    MOLVY_PID=\#(pid)
     CASK_TAP=\#(shellSingleQuoted(HOMEBREW_CASK_TAP))
     CASK_TOKEN=\#(shellSingleQuoted(HOMEBREW_CASK_TOKEN))
     CASK_INSTALLED_TOKEN=\#(shellSingleQuoted(HOMEBREW_CASK_INSTALLED_TOKEN))
@@ -537,24 +537,24 @@ func updateHelperScript(pid: pid_t,
         "$BREW" "$@"
     }
 
-    wait_for_parakey_exit() {
+    wait_for_molvy_exit() {
         for _ in {1..60}; do
-            if ! kill -0 "$PARAKEY_PID" 2>/dev/null; then
+            if ! kill -0 "$MOLVY_PID" 2>/dev/null; then
                 return 0
             fi
             sleep 0.5
         done
 
-        log "Parakey was still running after 30s; sending TERM before updating."
-        kill -TERM "$PARAKEY_PID" 2>/dev/null || true
+        log "Molvy was still running after 30s; sending TERM before updating."
+        kill -TERM "$MOLVY_PID" 2>/dev/null || true
         for _ in {1..20}; do
-            if ! kill -0 "$PARAKEY_PID" 2>/dev/null; then
+            if ! kill -0 "$MOLVY_PID" 2>/dev/null; then
                 return 0
             fi
             sleep 0.5
         done
 
-        fail "Parakey did not quit, so the app bundle was not touched."
+        fail "Molvy did not quit, so the app bundle was not touched."
     }
 
     installed_target_version() {
@@ -565,7 +565,7 @@ func updateHelperScript(pid: pid_t,
     }
 
     {
-        echo "[$(timestamp)] Parakey update starting"
+        echo "[$(timestamp)] Molvy update starting"
         echo "Target version: $TARGET_VERSION"
         echo "Current installed version: $(app_version)"
         echo "Brew: $BREW"
@@ -575,7 +575,7 @@ func updateHelperScript(pid: pid_t,
         echo "App: $APP_PATH"
     }
 
-    state "preparing" "Preparing Homebrew for Parakey v$TARGET_VERSION..."
+    state "preparing" "Preparing Homebrew for Molvy v$TARGET_VERSION..."
 
     if ! run_brew tap "$CASK_TAP"; then
         fail "brew tap failed; leaving the existing app in place."
@@ -586,13 +586,13 @@ func updateHelperScript(pid: pid_t,
         fail "brew update failed; leaving the existing app in place."
     fi
 
-    state "downloading" "Downloading Parakey v$TARGET_VERSION..."
+    state "downloading" "Downloading Molvy v$TARGET_VERSION..."
     if ! run_brew fetch --cask --force "$CASK_TOKEN"; then
         fail "brew cask fetch failed; leaving the existing app in place."
     fi
 
-    state "installing" "Installing Parakey v$TARGET_VERSION..."
-    wait_for_parakey_exit
+    state "installing" "Installing Molvy v$TARGET_VERSION..."
+    wait_for_molvy_exit
 
     if ! run_brew upgrade --cask --force --appdir="$APP_DIR" "$CASK_TOKEN"; then
         fail "brew cask upgrade failed; leaving the existing app in place."
@@ -601,7 +601,7 @@ func updateHelperScript(pid: pid_t,
     state "verifying" "Verifying the installed app..."
     if ! installed_target_version; then
         log "brew upgrade completed without installing v$TARGET_VERSION; forcing qualified cask reinstall."
-        state "installing" "Reinstalling Parakey v$TARGET_VERSION..."
+        state "installing" "Reinstalling Molvy v$TARGET_VERSION..."
         if ! run_brew update --force; then
             fail "brew update failed before reinstall; leaving the existing app in place."
         fi
@@ -611,17 +611,17 @@ func updateHelperScript(pid: pid_t,
     fi
 
     if ! installed_target_version; then
-        fail "Expected Parakey v$TARGET_VERSION or newer after update, but the installed app is still $(app_version)."
+        fail "Expected Molvy v$TARGET_VERSION or newer after update, but the installed app is still $(app_version)."
     fi
 
-    state "relaunching" "Update complete. Reopening Parakey..."
+    state "relaunching" "Update complete. Reopening Molvy..."
     sleep 2
     /usr/bin/open "$APP_PATH"
-    state "complete" "Parakey v$TARGET_VERSION is installed."
+    state "complete" "Molvy v$TARGET_VERSION is installed."
     """#
 }
 
-func superDictateDirectUpdateHelperScript(pid: pid_t,
+func molvyDirectUpdateHelperScript(pid: pid_t,
                                            targetVersion: String,
                                            statePath: String,
                                            stagedAppPath: String,
@@ -634,17 +634,17 @@ func superDictateDirectUpdateHelperScript(pid: pid_t,
     let preparing = localizedText("Подготавливаю замену приложения…",
                                   "Preparing to replace the application…",
                                   language: language)
-    let installing = localizedText("Устанавливаю VoiceSwap v\(targetVersion)…",
-                                    "Installing VoiceSwap v\(targetVersion)…",
+    let installing = localizedText("Устанавливаю Molvy v\(targetVersion)…",
+                                    "Installing Molvy v\(targetVersion)…",
                                     language: language)
     let verifying = localizedText("Проверяю установленную версию…",
                                    "Verifying the installed version…",
                                    language: language)
-    let relaunching = localizedText("Обновление готово. Запускаю VoiceSwap…",
-                                    "Update complete. Reopening VoiceSwap…",
+    let relaunching = localizedText("Обновление готово. Запускаю Molvy…",
+                                    "Update complete. Reopening Molvy…",
                                     language: language)
-    let complete = localizedText("VoiceSwap v\(targetVersion) установлена.",
-                                  "VoiceSwap v\(targetVersion) is installed.",
+    let complete = localizedText("Molvy v\(targetVersion) установлена.",
+                                  "Molvy v\(targetVersion) is installed.",
                                   language: language)
     let failed = localizedText("Обновление не установлено. Предыдущая версия восстановлена.",
                                 "The update was not installed. The previous version was restored.",
@@ -712,8 +712,8 @@ func superDictateDirectUpdateHelperScript(pid: pid_t,
     }
 
     verify_app() {
-        [ -x "$APP_PATH/Contents/MacOS/SuperDictate" ] || return 1
-        [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST" 2>/dev/null)" = "com.vasya2004.voiceswap" ] || return 1
+        [ -x "$APP_PATH/Contents/MacOS/Molvy" ] || return 1
+        [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST" 2>/dev/null)" = "app.molvy.mac" ] || return 1
         [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST" 2>/dev/null)" = "$TARGET_VERSION" ] || return 1
         /usr/bin/codesign --verify --deep --strict "$APP_PATH"
     }
@@ -722,7 +722,7 @@ func superDictateDirectUpdateHelperScript(pid: pid_t,
         log "Rolling back the application bundle."
         if [ "$REPLACED" = "1" ]; then
             /bin/launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
-            escaped="$(printf '%s' "$APP_PATH/Contents/MacOS/SuperDictate" | /usr/bin/sed 's/[][\.^$*+?(){}|]/\\&/g')"
+            escaped="$(printf '%s' "$APP_PATH/Contents/MacOS/Molvy" | /usr/bin/sed 's/[][\.^$*+?(){}|]/\\&/g')"
             /usr/bin/pkill -f "^${escaped}( --agent)?$" >/dev/null 2>&1 || true
         fi
         if [ "$REPLACED" = "1" ] && [ -d "$BACKUP_APP" ]; then
@@ -747,7 +747,7 @@ func superDictateDirectUpdateHelperScript(pid: pid_t,
     wait_for_panel_exit || rollback
 
     /bin/launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
-    escaped="$(printf '%s' "$APP_PATH/Contents/MacOS/SuperDictate" | /usr/bin/sed 's/[][\.^$*+?(){}|]/\\&/g')"
+    escaped="$(printf '%s' "$APP_PATH/Contents/MacOS/Molvy" | /usr/bin/sed 's/[][\.^$*+?(){}|]/\\&/g')"
     /usr/bin/pkill -f "^${escaped} --agent$" >/dev/null 2>&1 || true
 
     state "installing" \#(shellSingleQuoted(installing))
@@ -762,11 +762,11 @@ func superDictateDirectUpdateHelperScript(pid: pid_t,
     if [ "$SHOULD_RELAUNCH" = "1" ]; then
         /usr/bin/open "$APP_PATH" || rollback
         healthy=0
-        if [ "$(/usr/bin/defaults read com.vasya2004.voiceswap agent_enabled 2>/dev/null || true)" = "0" ]; then healthy=1; fi
+        if [ "$(/usr/bin/defaults read app.molvy.mac agent_enabled 2>/dev/null || true)" = "0" ]; then healthy=1; fi
         for _ in {1..30}; do
             [ "$healthy" = "1" ] && break
             agent_pid="$(/bin/launchctl print "$SERVICE" 2>/dev/null | /usr/bin/sed -n 's/^[[:space:]]*pid = //p' | /usr/bin/head -1)"
-            state_pid="$(/usr/bin/plutil -extract pid raw -o - "$HOME/Library/Application Support/VoiceSwap/AgentStatus.json" 2>/dev/null || true)"
+            state_pid="$(/usr/bin/plutil -extract pid raw -o - "$HOME/Library/Application Support/Molvy/AgentStatus.json" 2>/dev/null || true)"
             if [ -n "$agent_pid" ] && [ "$agent_pid" = "$state_pid" ] && /bin/kill -0 "$agent_pid" 2>/dev/null; then healthy=1; break; fi
             /bin/sleep 1
         done
@@ -785,7 +785,7 @@ func writePrivateUpdateHelperScript(_ script: String,
                                             directory: String = NSTemporaryDirectory(),
                                             fileName: String? = nil) throws -> String {
     guard !directory.isEmpty else { throw posixError(EINVAL) }
-    let leafName = fileName ?? "parakey-update-\(UUID().uuidString).sh"
+    let leafName = fileName ?? "molvy-update-\(UUID().uuidString).sh"
     guard !leafName.isEmpty,
           (leafName as NSString).lastPathComponent == leafName else {
         throw posixError(EINVAL)
@@ -834,7 +834,7 @@ func openPrivateUpdateHelperLog(preferredPath: String = UPDATE_HELPER_LOG_PATH,
                                  handle: FileHandle(fileDescriptor: fd, closeOnDealloc: true))
     } catch {
         let fallbackPath = (fallbackDirectory as NSString)
-            .appendingPathComponent("parakey-update-\(UUID().uuidString).log")
+            .appendingPathComponent("molvy-update-\(UUID().uuidString).log")
         let fd = try openPrivateOutputFileDescriptor(atPath: fallbackPath,
                                                      exclusive: true,
                                                      removeOnFailure: true)

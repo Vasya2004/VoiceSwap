@@ -1,5 +1,5 @@
 import Foundation
-import VoiceSwapChecks
+import MolvyChecks
 
 do {
     try runCoreChecks()

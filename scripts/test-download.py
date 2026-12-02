@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded update download checks against a local HTTP server.
 
-Uses the DEBUG-only `Parakey --test-download <url> <dest> <limit>` hook.
+Uses the DEBUG-only `Molvy --test-download <url> <dest> <limit>` hook.
 No network access, no application launch, no user data is touched.
 """
 import http.server
@@ -13,7 +13,7 @@ import tempfile
 import threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BINARY = ROOT / "swift/.build/debug/Parakey"
+BINARY = ROOT / "swift/.build/debug/Molvy"
 LIMIT = 1024
 PAYLOAD_OK = b"v" * 512
 PAYLOAD_BIG = b"x" * (LIMIT * 64)

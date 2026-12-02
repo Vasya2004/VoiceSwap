@@ -4,7 +4,7 @@ import AVFoundation
 import ApplicationServices
 import CryptoKit
 import FluidAudio
-import VoiceSwapCore
+import MolvyCore
 import UniformTypeIdentifiers
 
 final class RecordingHUDView: NSView {
@@ -510,7 +510,7 @@ func exportRecordingHUDAnimationFrames(to directory: URL) throws {
                                                 bytesPerRow: 0,
                                                 bitsPerPixel: 0),
                   let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
-                throw NSError(domain: "SuperDictateHUDExport", code: 1,
+                throw NSError(domain: "MolvyHUDExport", code: 1,
                               userInfo: [NSLocalizedDescriptionKey: "Could not create an RGBA frame."])
             }
             bitmap.size = pointSize
@@ -523,7 +523,7 @@ func exportRecordingHUDAnimationFrames(to directory: URL) throws {
             NSGraphicsContext.restoreGraphicsState()
 
             guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                throw NSError(domain: "SuperDictateHUDExport", code: 2,
+                throw NSError(domain: "MolvyHUDExport", code: 2,
                               userInfo: [NSLocalizedDescriptionKey: "Could not encode a PNG frame."])
             }
             let name = String(format: "frame-%05d.png", frameIndex)
@@ -751,7 +751,7 @@ func renderRecordingHUDStill(arguments: [String]) throws {
     guard arguments.count == 6,
           let style = RecordingHUDAnimationStyle(rawValue: arguments[0]),
           let level = Float(arguments[2]), let phase = Double(arguments[3]) else {
-        throw NSError(domain: "SuperDictateHUDStill", code: 1,
+        throw NSError(domain: "MolvyHUDStill", code: 1,
                       userInfo: [NSLocalizedDescriptionKey: "usage: --render-hud-still <bars|glow|listening> <recording|transcribing|success|error> <level> <phase> <dark|light> <out.png>"])
     }
     let mode: RecordingHUDMode = arguments[1] == "transcribing" ? .transcribing : arguments[1] == "success" ? .success : arguments[1] == "error" ? .error : .recording
@@ -779,7 +779,7 @@ func renderRecordingHUDStill(arguments: [String]) throws {
                                         isPlanar: false, colorSpaceName: .deviceRGB,
                                         bytesPerRow: 0, bitsPerPixel: 0),
           let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
-        throw NSError(domain: "SuperDictateHUDStill", code: 2,
+        throw NSError(domain: "MolvyHUDStill", code: 2,
                       userInfo: [NSLocalizedDescriptionKey: "Could not create a bitmap."])
     }
     bitmap.size = canvas
@@ -794,7 +794,7 @@ func renderRecordingHUDStill(arguments: [String]) throws {
     NSGraphicsContext.restoreGraphicsState()
 
     guard let png = bitmap.representation(using: .png, properties: [:]) else {
-        throw NSError(domain: "SuperDictateHUDStill", code: 3,
+        throw NSError(domain: "MolvyHUDStill", code: 3,
                       userInfo: [NSLocalizedDescriptionKey: "Could not encode PNG."])
     }
     try png.write(to: URL(fileURLWithPath: arguments[5]), options: .atomic)

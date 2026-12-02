@@ -3,32 +3,32 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>VoiceSwap</string>
+	<string>Molvy</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>VoiceSwap Corrections</string>
+			<string>Molvy Corrections</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.vasya2004.voiceswap.corrections</string>
+				<string>app.molvy.mac.corrections</string>
 			</array>
 		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
-	<string>SuperDictate</string>
+	<string>Molvy</string>
 	<key>CFBundleIconFile</key>
-	<string>VoiceSwap</string>
+	<string>Molvy</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.vasya2004.voiceswap</string>
+	<string>app.molvy.mac</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>VoiceSwap</string>
+	<string>Molvy</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -40,13 +40,13 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>VoiceSwap uses System Events to paste transcribed text at your cursor and to mute the system audio output during recording.</string>
+	<string>Molvy uses System Events to paste transcribed text at your cursor and to mute the system audio output during recording.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>VoiceSwap, based on SuperDictate and Parakey. MIT licensed.</string>
+	<string>Molvy, based on Molvy and Molvy. MIT licensed.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>VoiceSwap records audio while dictation is active, then transcribes it locally on your Mac.</string>
+	<string>Molvy records audio while dictation is active, then transcribes it locally on your Mac.</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
@@ -55,15 +55,15 @@
 				<string>public.json</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>VoiceSwap Corrections</string>
+			<string>Molvy Corrections</string>
 			<key>UTTypeIdentifier</key>
-			<string>com.vasya2004.voiceswap.corrections</string>
+			<string>app.molvy.mac.corrections</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
-				<string>voiceswap-corrections</string>
+				<string>molvy-corrections</string>
 				<key>public.mime-type</key>
-				<string>application/vnd.voiceswap.corrections+json</string>
+				<string>application/vnd.molvy.corrections+json</string>
 			</dict>
 		</dict>
 	</array>

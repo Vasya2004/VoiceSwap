@@ -18,7 +18,7 @@ private final class ControlPanelBackgroundView: NSView {
 }
 
 @MainActor
-final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var settingsWindow: NSWindow?
     private var selectedSection = 0
@@ -41,8 +41,8 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
     private var language: InterfaceLanguage { settings.interfaceLanguage }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard SuperDictateControlPanelRegistry.claimCurrentPanel() else {
-            _ = SuperDictateControlPanelRegistry.activateExistingPanelIfPresent()
+        guard MolvyControlPanelRegistry.claimCurrentPanel() else {
+            _ = MolvyControlPanelRegistry.activateExistingPanelIfPresent()
             NSApp.terminate(nil)
             return
         }
@@ -50,7 +50,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         showWindow()
         startRefreshTimer()
         checkForUpdates()
-        if settings.agentEnabled && !SuperDictateAgentService.isAgentLoadedOrRunning() {
+        if settings.agentEnabled && !MolvyAgentService.isAgentLoadedOrRunning() {
             beginServiceOperation(.starting)
         }
     }
@@ -69,7 +69,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         refreshTimer = nil
         updateTask?.cancel()
         updateTask = nil
-        SuperDictateControlPanelRegistry.clearCurrentPanel()
+        MolvyControlPanelRegistry.clearCurrentPanel()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -109,7 +109,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
                               styleMask: [.titled, .closable, .miniaturizable],
                               backing: .buffered,
                               defer: false)
-        window.title = "VoiceSwap"
+        window.title = "Molvy"
         window.titlebarAppearsTransparent = true
         window.backgroundColor = .windowBackgroundColor
         window.contentMinSize = NSSize(width: 900, height: 620)
@@ -142,7 +142,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
     private func settleStartingOperationIfServiceReady() {
         guard serviceOperation == .starting,
               let state = AgentRuntimeStateStore.read(),
-              SuperDictateAgentService.isAgentRunning() else { return }
+              MolvyAgentService.isAgentRunning() else { return }
         let healthy = ["ready", "recording", "transcribing"].contains(state.status)
         let freshlySettled = ["needs_permissions", "error"].contains(state.status)
             && state.updatedAt >= serviceOperationStartedAt - 1
@@ -160,17 +160,17 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         lastRenderFingerprint = fingerprint
         if selectedSection != 0 { captureAISettingsFields() }
         resizeCompactPanel(window)
-        window.title = t("VoiceSwap — панель управления", "VoiceSwap — Control Panel")
+        window.title = t("Molvy — панель управления", "Molvy — Control Panel")
         window.contentView = makeContentView()
         if let settingsWindow, settingsWindow.isVisible {
-            settingsWindow.title = t("Настройки VoiceSwap", "VoiceSwap Settings")
+            settingsWindow.title = t("Настройки Molvy", "Molvy Settings")
         }
     }
 
     private func resizeCompactPanel(_ window: NSWindow) {
         let missingCount = Permission.allCases.filter { !Permissions.isGranted($0) }.count
         let state = AgentRuntimeStateStore.read()
-        let showsModelProgress = SuperDictateAgentService.isAgentRunning()
+        let showsModelProgress = MolvyAgentService.isAgentRunning()
             && state?.status == "starting"
             && state?.modelDownloadPhase != nil
         let modelProgressHeight = showsModelProgress ? 26 : 0
@@ -228,7 +228,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         return [language.rawValue,
                 serviceOperation?.rawValue ?? "idle",
                 updateStateFingerprint(),
-                SuperDictateAgentService.isAgentRunning() ? "running" : "stopped",
+                MolvyAgentService.isAgentRunning() ? "running" : "stopped",
                 stateToken,
                 permissions,
                 settings.configuredHotkey.name,
@@ -275,8 +275,8 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         navigation.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(navigation)
         navigation.addArrangedSubview(panelSymbol("waveform", color: .systemPurple,
-            description: "VoiceSwap", pointSize: 28))
-        navigation.addArrangedSubview(panelLabel("VoiceSwap", size: 23, weight: .semibold))
+            description: "Molvy", pointSize: 28))
+        navigation.addArrangedSubview(panelLabel("Molvy", size: 23, weight: .semibold))
         let sections = [("Обзор", "Overview"), ("Диктовка", "Dictation"),
                         ("Текст", "Text"), ("Звук", "Audio"),
                         ("Индикатор", "Indicator"), ("Модель и файлы", "Model & Files"),
@@ -516,7 +516,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 1
-        text.addArrangedSubview(panelLabel("VoiceSwap", size: 20, weight: .semibold))
+        text.addArrangedSubview(panelLabel("Molvy", size: 20, weight: .semibold))
         text.addArrangedSubview(panelLabel(
             t("Локальная диктовка · работает в фоне", "Local dictation · runs in the background"),
             size: 11.5,
@@ -525,7 +525,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
 
         let version = panelLabel("v\(currentBundleVersion())", size: 11, color: .tertiaryLabelColor)
         version.setContentHuggingPriority(.required, for: .horizontal)
-        version.toolTip = t("Установленная версия VoiceSwap", "Installed VoiceSwap version")
+        version.toolTip = t("Установленная версия Molvy", "Installed Molvy version")
 
         let languageControl = NSSegmentedControl(labels: ["RU", "EN"],
                                                  trackingMode: .selectOne,
@@ -576,7 +576,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
     }
 
     private func compactServiceCard() -> NSView {
-        let running = SuperDictateAgentService.isAgentRunning()
+        let running = MolvyAgentService.isAgentRunning()
         let state = AgentRuntimeStateStore.read()
         let presentation = servicePresentation(running: running, state: state)
         let card = compactCard()
@@ -728,8 +728,8 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
                 size: 11,
                 color: .secondaryLabelColor
             )
-            ready.toolTip = t("VoiceSwap получил все три необходимых разрешения macOS.",
-                              "VoiceSwap has all three required macOS permissions.")
+            ready.toolTip = t("Molvy получил все три необходимых разрешения macOS.",
+                              "Molvy has all three required macOS permissions.")
             content.addArrangedSubview(ready)
         } else {
             for permission in missing {
@@ -816,7 +816,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
                     nil, nil, false, nil)
         case .upToDate:
             return ("checkmark.circle.fill", .systemGreen,
-                    t("VoiceSwap актуален", "VoiceSwap is up to date"),
+                    t("Molvy актуален", "Molvy is up to date"),
                     t("Установлена последняя версия v\(currentBundleVersion())",
                       "Latest version v\(currentBundleVersion()) is installed"),
                     t("Проверить", "Check"), #selector(updateButtonClicked(_:)), true,
@@ -827,8 +827,8 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
                     t("Скачается, проверится и установится автоматически",
                       "Downloads, verifies, and installs automatically"),
                     t("Обновить", "Update"), #selector(updateButtonClicked(_:)), serviceOperation == nil,
-                    t("Обновить VoiceSwap до v\(release.version) одной кнопкой",
-                      "Update VoiceSwap to v\(release.version) with one click"))
+                    t("Обновить Molvy до v\(release.version) одной кнопкой",
+                      "Update Molvy to v\(release.version) with one click"))
         case .preparing(let version, let phase):
             return ("arrow.down.circle", .systemBlue,
                     t("Обновляю до v\(version)", "Updating to v\(version)"),
@@ -965,7 +965,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         case .httpStatus(let code):
             return "GitHub вернул ошибку HTTP \(code). Повторите попытку позже."
         case .unexpectedResponse:
-            return "GitHub вернул ответ, который VoiceSwap не смог проверить."
+            return "GitHub вернул ответ, который Molvy не смог проверить."
         }
     }
 
@@ -981,7 +981,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         updateTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let manifest = try await SuperDictateUpdateInstaller.fetchManifest(
+                let manifest = try await MolvyUpdateInstaller.fetchManifest(
                     expectedVersion: version
                 )
                 guard !Task.isCancelled else { return }
@@ -991,7 +991,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
                                   "Downloading the archive and verifying SHA-256…")
                 )
                 self.refresh(force: true)
-                let prepared = try await SuperDictateUpdateInstaller.prepare(manifest: manifest)
+                let prepared = try await MolvyUpdateInstaller.prepare(manifest: manifest)
                 guard !Task.isCancelled else {
                     try? FileManager.default.removeItem(at: prepared.workDirectory)
                     return
@@ -1005,7 +1005,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
                 try self.launchPreparedUpdate(prepared)
             } catch {
                 self.updateTask = nil
-                let message = (error as? SuperDictateUpdateInstallerError)?
+                let message = (error as? MolvyUpdateInstallerError)?
                     .message(language: self.language) ?? error.localizedDescription
                 self.updateState = .failed(message)
                 self.lastRenderFingerprint = ""
@@ -1014,14 +1014,14 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
         }
     }
 
-    private func launchPreparedUpdate(_ prepared: PreparedSuperDictateUpdate) throws {
+    private func launchPreparedUpdate(_ prepared: PreparedMolvyUpdate) throws {
         let statePath = try createPrivateUpdateProgressStateFile()
         let helperLog = try openPrivateUpdateHelperLog()
         let appURL = Bundle.main.bundleURL
         let backupURL = appURL.deletingLastPathComponent()
-            .appendingPathComponent(".VoiceSwap-update-backup-\(UUID().uuidString).app",
+            .appendingPathComponent(".Molvy-update-backup-\(UUID().uuidString).app",
                                     isDirectory: true)
-        let script = superDictateDirectUpdateHelperScript(
+        let script = molvyDirectUpdateHelperScript(
             pid: getpid(),
             targetVersion: prepared.version,
             statePath: statePath,
@@ -1731,8 +1731,8 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
             enabled: serviceOperation == nil && !dictationInProgress,
             toolTip: dictationInProgress
                 ? t("Сначала завершите текущую диктовку.", "Finish the current dictation first.")
-                : t("Отозвать разрешения VoiceSwap после дополнительного подтверждения.",
-                    "Revoke VoiceSwap permissions after an additional confirmation.")
+                : t("Отозвать разрешения Molvy после дополнительного подтверждения.",
+                    "Revoke Molvy permissions after an additional confirmation.")
         )
         reset.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -2247,11 +2247,11 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
                 do {
                     switch operation {
                     case .starting:
-                        try SuperDictateAgentService.installAndStart()
+                        try MolvyAgentService.installAndStart()
                     case .restarting:
-                        try SuperDictateAgentService.restart()
+                        try MolvyAgentService.restart()
                     case .stopping:
-                        SuperDictateAgentService.stop()
+                        MolvyAgentService.stop()
                     }
                     return nil
                 } catch {
@@ -2367,7 +2367,7 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
             )
             return
         }
-        if SuperDictateAgentService.isAgentRunning(), state?.isReady != true {
+        if MolvyAgentService.isAgentRunning(), state?.isReady != true {
             showError(
                 title: t("Служба ещё запускается", "Service Is Still Starting"),
                 detail: t("Дождитесь статуса «Работает» и попробуйте изменить сочетание ещё раз.",
@@ -2764,8 +2764,8 @@ final class SuperDictateControlPanelApp: NSObject, NSApplicationDelegate, NSWind
 
         let confirmation = NSAlert()
         confirmation.alertStyle = .critical
-        confirmation.messageText = t("Сбросить разрешения VoiceSwap?",
-                                     "Reset VoiceSwap Permissions?")
+        confirmation.messageText = t("Сбросить разрешения Molvy?",
+                                     "Reset Molvy Permissions?")
         confirmation.informativeText = t(
             "Микрофон, Универсальный доступ и Мониторинг ввода будут отозваны. Используйте это только для восстановления сломанных разрешений; затем их нужно выдать заново.",
             "Microphone, Accessibility, and Input Monitoring access will be revoked. Use this only to recover stuck permissions; all three must then be granted again."
@@ -2839,7 +2839,7 @@ func runAudioCaptureDiagnostic(arguments: [String]) -> Int32? {
           let duration = TimeInterval(arguments[2]),
           duration > 0,
           duration <= 15 else {
-        fputs("usage: SuperDictate --diagnose-audio-capture <device-uid|default> <seconds>\n",
+        fputs("usage: Molvy --diagnose-audio-capture <device-uid|default> <seconds>\n",
               stderr)
         return EXIT_FAILURE
     }

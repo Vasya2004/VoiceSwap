@@ -1,5 +1,9 @@
 # Attribution
 
+Molvy (formerly VoiceSwap) is derived from SuperDictate, which in turn is
+derived from Parakey. The notices below are preserved as required by the
+MIT License.
+
 SuperDictate is derived from
 [Parakey](https://github.com/rcourtman/parakey), originally created by
 Richard Courtman and distributed under the MIT License.

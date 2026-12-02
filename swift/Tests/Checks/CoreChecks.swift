@@ -1,5 +1,5 @@
 import Foundation
-import VoiceSwapCore
+import MolvyCore
 
 public enum CheckFailure: Error { case failed(String) }
 public func runCoreChecks() throws {
@@ -36,6 +36,11 @@ public func runCoreChecks() throws {
     try limit.accept(8)
     do { try limit.accept(1); throw CheckFailure.failed("Oversized download accepted") }
     catch DownloadBudget.Failure.tooLarge { }
+    let migrated = LegacyDefaults.toMigrate(
+        legacy: ["hotkey_keycode": 54, "active_run_marker": "x", "interface_language": "ru"],
+        existingKeys: ["interface_language"])
+    try expect(Set(migrated.keys) == ["hotkey_keycode"],
+               "Migration copies user keys only and never overwrites Molvy settings")
 }
 
 @MainActor

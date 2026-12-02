@@ -4,7 +4,7 @@ import AVFoundation
 import ApplicationServices
 import CryptoKit
 import FluidAudio
-import VoiceSwapCore
+import MolvyCore
 import UniformTypeIdentifiers
 
 // MARK: - Text insertion

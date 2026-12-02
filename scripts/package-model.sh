@@ -3,16 +3,16 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODEL_SOURCE_DIR="${SUPERDICTATE_MODEL_SOURCE_DIR:-$HOME/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3}"
-OUTPUT_ARCHIVE="${1:-$ROOT_DIR/dist/SuperDictate-Model-v3.zip}"
+MODEL_SOURCE_DIR="${MOLVY_MODEL_SOURCE_DIR:-$HOME/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3}"
+OUTPUT_ARCHIVE="${1:-$ROOT_DIR/dist/Molvy-Model-v3.zip}"
 EXPECTED_CONTENT_SHA256="66e79161c28717a7869b552453eab474975e801ba5dee28a964d79f952690dff"
 
 say() {
-    printf 'SuperDictate model: %s\n' "$*"
+    printf 'Molvy model: %s\n' "$*"
 }
 
 fail() {
-    printf 'SuperDictate model: %s\n' "$*" >&2
+    printf 'Molvy model: %s\n' "$*" >&2
     exit 1
 }
 
@@ -53,7 +53,7 @@ model_content_sha256() {
 
 [[ -d "$MODEL_SOURCE_DIR" ]] || fail "Model cache not found: $MODEL_SOURCE_DIR"
 
-STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/superdictate-model.XXXXXX")"
+STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/molvy-model.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 STAGED_MODEL="$STAGE_DIR/parakeet-tdt-0.6b-v3"
 mkdir -p "$STAGED_MODEL"

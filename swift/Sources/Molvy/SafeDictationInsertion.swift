@@ -1,6 +1,6 @@
 import AppKit
 import ApplicationServices
-import VoiceSwapCore
+import MolvyCore
 
 @MainActor
 struct DictationInsertionTarget {

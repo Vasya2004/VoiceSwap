@@ -1,13 +1,13 @@
 # Privacy
 
-VoiceSwap is designed for local dictation.
+Molvy is designed for local dictation.
 
 ## Data that stays on the Mac
 
 - Microphone audio is processed locally and is not sent to a transcription API.
 - Transcripts, statistics, corrections and preferences are stored in the
-  `com.vasya2004.voiceswap` preferences domain. Runtime state and pending recovery
-  audio are under `~/Library/Application Support/VoiceSwap`.
+  `app.molvy.mac` preferences domain. Runtime state and pending recovery
+  audio are under `~/Library/Application Support/Molvy`.
 - Diagnostic logs are stored under `~/Library/Logs` and avoid transcript text.
 - Pending audio is kept as a crash-recovery safeguard and removed after handling.
   Explicit cancellation (× or Escape) deletes the current recording without
@@ -18,7 +18,7 @@ VoiceSwap is designed for local dictation.
 
 ## Network access
 
-VoiceSwap uses the network to download the speech model through
+Molvy uses the network to download the speech model through
 FluidAudio and to check the public GitHub releases endpoint for updates. The
 installer downloads the application from the same public repository. It has no
 account system, advertising, analytics, or telemetry.
@@ -29,7 +29,7 @@ If you explicitly enable **AI cleanup** and provide your own API key, the
 finished transcript text — never microphone audio — is sent over HTTPS to the
 OpenAI-compatible endpoint you configure (default: `https://api.groq.com/openai/v1`)
 for grammar and punctuation correction. The API key is stored only in the
-macOS Keychain (service `com.local.superdictate.ai`), never in preferences
+macOS Keychain (service `app.molvy.mac.ai`), never in preferences
 files, logs, or this repository. Endpoint and model are user-editable, so the
 data destination is entirely your choice; note that some providers (including
 OpenCode Zen's free models) may retain submitted text. If the request fails

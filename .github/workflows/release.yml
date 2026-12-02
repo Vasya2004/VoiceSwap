@@ -1,4 +1,4 @@
-name: publish VoiceSwap release
+name: publish Molvy release
 on:
   workflow_dispatch:
 permissions:
@@ -12,13 +12,13 @@ jobs:
         run: |
           bash scripts/check.sh
           swift test --package-path swift
-          swift run -c debug --package-path swift Parakey --self-test all
+          swift run -c debug --package-path swift Molvy --self-test all
           python3 scripts/test-download.py
           bash scripts/test-install.sh
       - name: Build and prepare immutable release artifacts
         run: |
-          SIGN_IDENTITY=- ./scripts/build-app.sh "$RUNNER_TEMP/VoiceSwap.app"
-          ./scripts/prepare-release.sh "$RUNNER_TEMP/VoiceSwap.app" "$RUNNER_TEMP/release"
+          SIGN_IDENTITY=- ./scripts/build-app.sh "$RUNNER_TEMP/Molvy.app"
+          ./scripts/prepare-release.sh "$RUNNER_TEMP/Molvy.app" "$RUNNER_TEMP/release"
       - name: Publish matching tag, archive and manifest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -28,13 +28,13 @@ jobs:
             echo "Release already exists; bump the version instead of replacing its assets." >&2
             exit 1
           fi
-          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "VoiceSwap $tag" --notes "Apple Silicon · macOS 14+. Ad-hoc signed."
-          gh release upload "$tag" "$RUNNER_TEMP/release/VoiceSwap.zip" "$RUNNER_TEMP/release/VoiceSwap.zip.sha256" "$RUNNER_TEMP/release/update.json"
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Molvy $tag" --notes "Apple Silicon · macOS 14+. Ad-hoc signed."
+          gh release upload "$tag" "$RUNNER_TEMP/release/Molvy.zip" "$RUNNER_TEMP/release/Molvy.zip.sha256" "$RUNNER_TEMP/release/update.json"
           # Keep the legacy manifest usable by already installed versions.
           cp "$RUNNER_TEMP/release/update.json" update.json
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com
           git add update.json
-          git commit -m "Update VoiceSwap release manifest for $tag"
+          git commit -m "Update Molvy release manifest for $tag"
           git push origin HEAD:main
           gh release edit "$tag" --draft=false --latest

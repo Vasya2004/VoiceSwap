@@ -3,15 +3,15 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUTPUT_APP="${1:-$ROOT_DIR/dist/VoiceSwap.app}"
+OUTPUT_APP="${1:-$ROOT_DIR/dist/Molvy.app}"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 
 say() {
-    printf 'VoiceSwap: %s\n' "$*"
+    printf 'Molvy: %s\n' "$*"
 }
 
 fail() {
-    printf 'VoiceSwap: %s\n' "$*" >&2
+    printf 'Molvy: %s\n' "$*" >&2
     exit 1
 }
 
@@ -50,20 +50,20 @@ command -v codesign >/dev/null 2>&1 || fail "codesign is missing. Run: xcode-sel
 say "Building the release app..."
 swift build -c release --package-path "$ROOT_DIR/swift"
 BIN_DIR="$(swift build -c release --package-path "$ROOT_DIR/swift" --show-bin-path)"
-BIN="$BIN_DIR/Parakey"
+BIN="$BIN_DIR/Molvy"
 [[ -x "$BIN" ]] || fail "The Swift build did not produce $BIN"
 
-STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/superdictate-build.XXXXXX")"
+STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/molvy-build.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
-STAGE_APP="$STAGE_DIR/SuperDictate.app"
+STAGE_APP="$STAGE_DIR/Molvy.app"
 
 mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources"
-cp "$BIN" "$STAGE_APP/Contents/MacOS/SuperDictate"
+cp "$BIN" "$STAGE_APP/Contents/MacOS/Molvy"
 cp "$ROOT_DIR/swift/Info.plist" "$STAGE_APP/Contents/Info.plist"
-cp "$ROOT_DIR/swift/Resources/parakey-menubar.png" "$STAGE_APP/Contents/Resources/"
-cp "$ROOT_DIR/swift/Resources/parakey-menubar@2x.png" "$STAGE_APP/Contents/Resources/"
-cp "$ROOT_DIR/icon/VoiceSwap.icns" "$STAGE_APP/Contents/Resources/VoiceSwap.icns"
-chmod 755 "$STAGE_APP/Contents/MacOS/SuperDictate"
+cp "$ROOT_DIR/swift/Resources/molvy-menubar.png" "$STAGE_APP/Contents/Resources/"
+cp "$ROOT_DIR/swift/Resources/molvy-menubar@2x.png" "$STAGE_APP/Contents/Resources/"
+cp "$ROOT_DIR/icon/Molvy.icns" "$STAGE_APP/Contents/Resources/Molvy.icns"
+chmod 755 "$STAGE_APP/Contents/MacOS/Molvy"
 
 SIGN_ARGS=(--force --deep --sign "$SIGN_IDENTITY" --options runtime
            --entitlements "$ROOT_DIR/entitlements.plist")

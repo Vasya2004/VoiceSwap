@@ -1,5 +1,5 @@
-import VoiceSwapCore
-// Parakey — push-to-talk dictation for macOS Apple Silicon.
+import MolvyCore
+// Molvy — push-to-talk dictation for macOS Apple Silicon.
 //
 // Swift menu-bar app. The runtime covers hotkey capture (`CGEventTap`), audio capture
 // (`AVAudioEngine`), transcription (`FluidAudio` on the Apple
@@ -60,27 +60,27 @@ let MIN_CLIP_SECONDS: Double = 0.25
 let UPDATE_CHECK_FIRST_DELAY_SECONDS: TimeInterval = 30
 let UPDATE_CHECK_INTERVAL_SECONDS: TimeInterval = 6 * 3600  // 6h
 let UPDATE_REMIND_LATER_SECONDS: TimeInterval = 24 * 3600  // 24h
-let GITHUB_LATEST_RELEASE_URL = URL(string: "https://api.github.com/repos/Vasya2004/VoiceSwap/releases/latest")!
-let GITHUB_REPOSITORY_PAGE = URL(string: "https://github.com/Vasya2004/VoiceSwap")!
-let GITHUB_RELEASES_PAGE = URL(string: "https://github.com/Vasya2004/VoiceSwap/releases/latest")!
-let GITHUB_UPDATE_MANIFEST_URL = URL(string: "https://raw.githubusercontent.com/Vasya2004/VoiceSwap/main/update.json")!
+let GITHUB_LATEST_RELEASE_URL = URL(string: "https://api.github.com/repos/Vasya2004/Molvy/releases/latest")!
+let GITHUB_REPOSITORY_PAGE = URL(string: "https://github.com/Vasya2004/Molvy")!
+let GITHUB_RELEASES_PAGE = URL(string: "https://github.com/Vasya2004/Molvy/releases/latest")!
+let GITHUB_UPDATE_MANIFEST_URL = URL(string: "https://raw.githubusercontent.com/Vasya2004/Molvy/main/update.json")!
 let UPDATE_ARCHIVE_MAX_BYTES = 64 * 1024 * 1024
-let VOICESWAP_INSTALL_COMMAND = "curl -fsSL https://raw.githubusercontent.com/Vasya2004/VoiceSwap/main/install-voiceswap.sh | bash"
+let MOLVY_INSTALL_COMMAND = "curl -fsSL https://raw.githubusercontent.com/Vasya2004/Molvy/main/install-molvy.sh | bash"
 let HOMEBREW_CASK_TAP = "shlgd/superdictate"
 let HOMEBREW_CASK_TOKEN = "shlgd/superdictate/superdictate"
 let HOMEBREW_CASK_INSTALLED_TOKEN = "parakey"
 let INSTALLED_APP_BUNDLE_PATH = Bundle.main.bundleURL.pathExtension == "app"
     ? Bundle.main.bundleURL.path
-    : "/Applications/VoiceSwap.app"
+    : "/Applications/Molvy.app"
 let AGENT_ARGUMENT = "--agent"
-let AGENT_LABEL = "com.vasya2004.voiceswap.agent"
-let APP_SUPPORT_DIR_NAME = "VoiceSwap"
+let AGENT_LABEL = "app.molvy.mac.agent"
+let APP_SUPPORT_DIR_NAME = "Molvy"
 let AGENT_STATUS_FILE_NAME = "AgentStatus.json"
 let CONTROL_PANEL_PID_FILE_NAME = "ControlPanel.pid"
 let UPDATE_HELPER_LOG_PATH = (NSHomeDirectory() as NSString)
-    .appendingPathComponent("Library/Logs/VoiceSwap-update.log")
+    .appendingPathComponent("Library/Logs/Molvy-update.log")
 let UPDATE_PROGRESS_ARGUMENT = "--update-progress"
-let UPDATE_PROGRESS_APP_PREFIX = "SuperDictate-update-progress-"
+let UPDATE_PROGRESS_APP_PREFIX = "Molvy-update-progress-"
 let MAX_SKIPPED_UPDATE_VERSIONS = 20
 let MAX_CORRECTION_SYNC_PATH_BYTES = 4096
 let MAX_INPUT_DEVICE_PREFERENCE_BYTES = 512
@@ -101,9 +101,9 @@ let RECORDING_HUD_DISPLAY_LINK_MAX_FPS: Float = 120
 let RECORDING_HUD_RECORDING_BASE_PHASE_SPEED: CGFloat = 16.96
 let RECORDING_HUD_RECORDING_LEVEL_PHASE_SPEED: CGFloat = 10.08
 let RECORDING_HUD_TRANSCRIBING_PHASE_SPEED: CGFloat = 10.2
-let HOTKEY_CAPTURE_BEGIN_NOTIFICATION = Notification.Name("com.local.superdictate.hotkey-capture-begin")
-let HOTKEY_CAPTURE_END_NOTIFICATION = Notification.Name("com.local.superdictate.hotkey-capture-end")
-let SETTINGS_CHANGED_NOTIFICATION = Notification.Name("com.local.superdictate.settings-changed")
+let HOTKEY_CAPTURE_BEGIN_NOTIFICATION = Notification.Name("app.molvy.mac.hotkey-capture-begin")
+let HOTKEY_CAPTURE_END_NOTIFICATION = Notification.Name("app.molvy.mac.hotkey-capture-end")
+let SETTINGS_CHANGED_NOTIFICATION = Notification.Name("app.molvy.mac.settings-changed")
 let HOTKEY_CAPTURE_FAILSAFE_SECONDS: TimeInterval = 45
 let HISTORY_HOTKEY_DEBOUNCE_SECONDS: TimeInterval = 0.25
 let DICTATION_ERROR_FLASH_SECONDS: TimeInterval = 1.5  // how long the menu-bar icon flags a dropped dictation before returning to idle
@@ -112,10 +112,10 @@ let AUDIO_IDLE_STOP_DELAY_SECONDS: TimeInterval = 5
 let AUDIO_CONFIGURATION_CHANGE_SUPPRESSION_SECONDS: TimeInterval = 1
 let MODEL_DOWNLOAD_HEADROOM_BYTES: Int64 = 500 * 1024 * 1024
 
-let SETTINGS_SUITE = "com.vasya2004.voiceswap"
-let CORRECTIONS_FILE_UTI = "com.vasya2004.voiceswap.corrections"
-let CORRECTIONS_FILE_EXTENSION = "voiceswap-corrections"
-let CORRECTIONS_FILE_NAME = "VoiceSwap Corrections.\(CORRECTIONS_FILE_EXTENSION)"
+let SETTINGS_SUITE = "app.molvy.mac"
+let CORRECTIONS_FILE_UTI = "app.molvy.mac.corrections"
+let CORRECTIONS_FILE_EXTENSION = "molvy-corrections"
+let CORRECTIONS_FILE_NAME = "Molvy Corrections.\(CORRECTIONS_FILE_EXTENSION)"
 let MAX_TRANSCRIPT_CORRECTIONS = 512
 let MAX_TRANSCRIPT_CORRECTION_SOURCE_BYTES = 512
 let MAX_TRANSCRIPT_CORRECTION_REPLACEMENT_BYTES = 4096
@@ -522,9 +522,9 @@ enum SpeechModelProfile: String, CaseIterable {
     var cacheResetDetail: String {
         switch self {
         case .multilingualV3, .englishUnified:
-            return "Parakey will delete the local Parakeet TDT v3 model cache, unload the current speech model, and download a fresh verified copy before dictation is available again."
+            return "Molvy will delete the local Parakeet TDT v3 model cache, unload the current speech model, and download a fresh verified copy before dictation is available again."
         case .whisperLargeV3Turbo:
-            return "Parakey will delete the local Whisper large-v3 turbo model cache, unload the current speech model, and download a fresh verified copy before dictation is available again."
+            return "Molvy will delete the local Whisper large-v3 turbo model cache, unload the current speech model, and download a fresh verified copy before dictation is available again."
         }
     }
 
@@ -1187,7 +1187,7 @@ enum TranscriptCorrectionsDocumentError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedSchema(let version):
-            return "This corrections file uses schema version \(version), which this version of Parakey cannot read."
+            return "This corrections file uses schema version \(version), which this version of Molvy cannot read."
         }
     }
 }
@@ -1201,7 +1201,7 @@ enum TranscriptCorrectionsTransferError: LocalizedError {
         case .fileTooLarge(let bytes, let limit):
             let actual = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
             let maximum = ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file)
-            return "This corrections file is \(actual), which is larger than Parakey's \(maximum) import limit."
+            return "This corrections file is \(actual), which is larger than Molvy's \(maximum) import limit."
         case .notRegularFile:
             return "The selected corrections path is not a regular file."
         }
@@ -1367,7 +1367,7 @@ enum TranscriptCorrectionsSyncPathError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .isSymbolicLink:
-            return "The text correction sync file is a symbolic link. Parakey refuses to sync through symlinks. Reconnect Parakey to a regular file."
+            return "The text correction sync file is a symbolic link. Molvy refuses to sync through symlinks. Reconnect Molvy to a regular file."
         }
     }
 }
@@ -1400,7 +1400,7 @@ func shouldStopCorrectionSync(afterPathValidationError error: Error) -> Bool {
 // MARK: - Model registry hardening
 //
 // FluidAudio reads REGISTRY_URL and MODEL_REGISTRY_URL from the process
-// environment to override the speech-model download base URL. Parakey
+// environment to override the speech-model download base URL. Molvy
 // does not document either as a feature, so a value here means either
 // (a) a developer is debugging a mirror — uncommon — or (b) a process
 // or LaunchAgent has injected one to redirect first-launch model
@@ -1428,13 +1428,13 @@ func refuseHostileRegistryEnvironmentAndExit() {
     log("refusing to start: registry override env var(s) set: \(names)")
     let alert = NSAlert()
     alert.alertStyle = .critical
-    alert.messageText = "Parakey refused to start"
+    alert.messageText = "Molvy refused to start"
     alert.informativeText = """
-        These environment variable(s) are set in Parakey's process: \(names).
+        These environment variable(s) are set in Molvy's process: \(names).
 
-        FluidAudio uses them to override the speech-model download URL. Parakey does not support this and treats it as a sign that the launch environment has been tampered with.
+        FluidAudio uses them to override the speech-model download URL. Molvy does not support this and treats it as a sign that the launch environment has been tampered with.
 
-        Check ~/Library/LaunchAgents/, your shell rc files, and any parent process. Once the variables are gone, launch Parakey again.
+        Check ~/Library/LaunchAgents/, your shell rc files, and any parent process. Once the variables are gone, launch Molvy again.
         """
     alert.addButton(withTitle: "Quit")
     alert.runModal()
@@ -1444,11 +1444,11 @@ func refuseHostileRegistryEnvironmentAndExit() {
 // MARK: - Speech model integrity
 //
 // FluidAudio owns the Hugging Face download mechanics, but it does not
-// pin the downloaded CoreML bundle contents. Parakey downloads first,
+// pin the downloaded CoreML bundle contents. Molvy downloads first,
 // verifies the files that will be loaded by CoreML, and only then asks
 // FluidAudio to compile/load the models. The manifest is intentionally
 // tied to one upstream repo commit; a legitimate upstream model change
-// should arrive as an explicit Parakey update with refreshed hashes.
+// should arrive as an explicit Molvy update with refreshed hashes.
 
 struct ModelFileDigest: Equatable {
     let relativePath: String
@@ -1774,7 +1774,7 @@ func speechModelDiskSpaceFailureDetail(profile: SpeechModelProfile,
         return nil
     }
     return """
-    Parakey needs \(profile.downloadSizeText) of free disk space to download \(profile.shortName), plus room for CoreML to prepare it.
+    Molvy needs \(profile.downloadSizeText) of free disk space to download \(profile.shortName), plus room for CoreML to prepare it.
 
     Available: \(formattedByteCount(UInt64(availableBytes)))
     Needed: \(formattedByteCount(UInt64(requiredBytes)))
@@ -1808,7 +1808,7 @@ func assertSufficientDiskSpaceForSpeechModelDownload(profile: SpeechModelProfile
                                                         requiredBytes: requiredBytes) else {
         return
     }
-    throw NSError(domain: "Parakey",
+    throw NSError(domain: "Molvy",
                   code: -8,
                   userInfo: [NSLocalizedDescriptionKey: detail])
 }
@@ -1816,7 +1816,7 @@ func assertSufficientDiskSpaceForSpeechModelDownload(profile: SpeechModelProfile
 func removeSpeechModelCacheDirectory(_ cacheDir: URL) async throws -> Bool {
     guard isSafeSpeechModelCacheDirectory(cacheDir) else {
         throw NSError(
-            domain: "Parakey",
+            domain: "Molvy",
             code: -3,
             userInfo: [
                 NSLocalizedDescriptionKey: "Refusing to remove unexpected speech model cache path: \(cacheDir.path)"
@@ -1831,7 +1831,7 @@ func removeSpeechModelCacheDirectory(_ cacheDir: URL) async throws -> Bool {
         }
         guard isExistingSpeechModelCacheDirectorySafeForRemoval(cacheDir) else {
             throw NSError(
-                domain: "Parakey",
+                domain: "Molvy",
                 code: -4,
                 userInfo: [
                     NSLocalizedDescriptionKey: "Refusing to remove unsafe speech model cache path: \(cacheDir.path)"
@@ -1897,7 +1897,7 @@ func correctionImportCountText(sourceName: String, originalCount: Int, keptCount
     guard originalCount > keptCount else {
         return "\(sourceName) contains \(keptCount) corrections."
     }
-    return "\(sourceName) contains \(originalCount) entries; only the first \(keptCount) valid corrections (Parakey keeps at most \(MAX_TRANSCRIPT_CORRECTIONS)) will be imported."
+    return "\(sourceName) contains \(originalCount) entries; only the first \(keptCount) valid corrections (Molvy keeps at most \(MAX_TRANSCRIPT_CORRECTIONS)) will be imported."
 }
 
 /// Appended to the import dialog when choosing Merge would push the
@@ -1908,7 +1908,7 @@ func correctionImportMergeCapWarningText(existingCount: Int,
                                          cap: Int = MAX_TRANSCRIPT_CORRECTIONS) -> String? {
     let mergedCount = existingCount + newCount
     guard mergedCount > cap else { return nil }
-    return "Merging would produce \(mergedCount) corrections; Parakey keeps at most \(cap), so \(mergedCount - cap) would be dropped."
+    return "Merging would produce \(mergedCount) corrections; Molvy keeps at most \(cap), so \(mergedCount - cap) would be dropped."
 }
 
 func utf8ClippedPrefix(_ text: String, maxBytes: Int) -> String {
@@ -2241,19 +2241,19 @@ func shouldRestartAudioInputForSettingsChange(previousPreference: String,
 // MARK: - Logger
 //
 // All output goes to stderr (line-buffered, so we don't lose lines
-// across an abrupt exit) and to ~/Library/Logs/SuperDictate.log.
+// across an abrupt exit) and to ~/Library/Logs/Molvy.log.
 
 final class Logger: @unchecked Sendable {
     static let shared = Logger()
     private let url: URL
-    private let q = DispatchQueue(label: "ParakeyLogger")
+    private let q = DispatchQueue(label: "MolvyLogger")
 
     var fileURL: URL { url }
 
     init() {
         let logs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Logs", isDirectory: true)
-        url = logs.appendingPathComponent("SuperDictate.log")
+        url = logs.appendingPathComponent("Molvy.log")
     }
 
     func log(_ msg: String) {
@@ -2274,7 +2274,7 @@ final class Logger: @unchecked Sendable {
 
 func log(_ msg: String) { Logger.shared.log(msg) }
 
-func superDictateApplicationSupportDirectory() throws -> URL {
+func molvyApplicationSupportDirectory() throws -> URL {
     let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent(APP_SUPPORT_DIR_NAME, isDirectory: true)
     try FileManager.default.createDirectory(at: url,
@@ -2306,7 +2306,7 @@ struct AgentRuntimeState: Codable {
 
 enum AgentRuntimeStateStore {
     static var url: URL {
-        (try? superDictateApplicationSupportDirectory()
+        (try? molvyApplicationSupportDirectory()
             .appendingPathComponent(AGENT_STATUS_FILE_NAME)) ??
         FileManager.default.temporaryDirectory.appendingPathComponent(AGENT_STATUS_FILE_NAME)
     }
@@ -2330,9 +2330,9 @@ enum AgentRuntimeStateStore {
     }
 }
 
-enum SuperDictateControlPanelRegistry {
+enum MolvyControlPanelRegistry {
     static var url: URL {
-        (try? superDictateApplicationSupportDirectory()
+        (try? molvyApplicationSupportDirectory()
             .appendingPathComponent(CONTROL_PANEL_PID_FILE_NAME)) ??
         FileManager.default.temporaryDirectory.appendingPathComponent(CONTROL_PANEL_PID_FILE_NAME)
     }
@@ -2430,7 +2430,7 @@ final class ProcessOutputCollector: @unchecked Sendable {
     func get() -> Data { lock.lock(); defer { lock.unlock() }; return data }
 }
 
-enum SuperDictateAgentService {
+enum MolvyAgentService {
     static var launchAgentURL: URL {
         let directory = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
@@ -2442,7 +2442,7 @@ enum SuperDictateAgentService {
 
     static func agentExecutablePath() -> String {
         Bundle.main.executablePath ??
-        "\(INSTALLED_APP_BUNDLE_PATH)/Contents/MacOS/SuperDictate"
+        "\(INSTALLED_APP_BUNDLE_PATH)/Contents/MacOS/Molvy"
     }
 
     static func installAndStart() throws {
@@ -2457,7 +2457,7 @@ enum SuperDictateAgentService {
         // Neural Engine preparation start over.
         let kick = runLaunchctl(["kickstart", launchService])
         if kick.status != 0 && !isAgentRunning() {
-            throw NSError(domain: "SuperDictateAgentService",
+            throw NSError(domain: "MolvyAgentService",
                           code: Int(kick.status),
                           userInfo: [NSLocalizedDescriptionKey: kick.output])
         }
@@ -2505,7 +2505,7 @@ enum SuperDictateAgentService {
                                                 attributes: [.posixPermissions: 0o700])
 
         let logPath = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Logs/SuperDictate-agent.launchd.log").path
+            .appendingPathComponent("Logs/Molvy-agent.launchd.log").path
         let plist: [String: Any] = [
             "Label": AGENT_LABEL,
             "ProgramArguments": [agentExecutablePath(), AGENT_ARGUMENT],
@@ -2604,7 +2604,7 @@ func privacySafeLogPath(_ url: URL) -> String {
 
 func privacySafeBundlePath(_ path: String) -> String {
     switch path {
-    case "/Applications/VoiceSwap.app", "/Applications/SuperDictate.app", "/tmp/SuperDictate-dev.app":
+    case "/Applications/Molvy.app", "/tmp/Molvy-dev.app":
         return path
     default:
         return privacySafeLogPath(path)
@@ -2681,7 +2681,7 @@ extension ISO8601DateFormatter {
 // MARK: - Settings
 //
 // Thin wrapper around the app's standard NSUserDefaults domain, so
-// settings persist at `~/Library/Preferences/com.local.superdictate.plist`.
+// settings persist at `~/Library/Preferences/app.molvy.mac.plist`.
 // One property per user-visible setting; defaults are returned inline
 // by each getter when the key is missing, rather than via a central
 // `register()` call.
@@ -3265,7 +3265,7 @@ final class Settings: @unchecked Sendable {
     /// "Remind me later" pause state, persisted so a relaunch inside
     /// the 24 h window does not re-prompt ~30 s after launch. Both
     /// halves are validated independently and corrupt stored values
-    /// degrade to nil; ParakeyApp treats a missing half as "no pause"
+    /// degrade to nil; MolvyApp treats a missing half as "no pause"
     /// and clears the leftover at startup.
     var updateReminderPausedVersion: String? {
         get {
@@ -3642,7 +3642,7 @@ func speechModelFailureDetail(errorDescription: String) -> String {
         return """
         \(errorDescription)
 
-        Parakey needs a one-time download of the local speech model. Check your network connection and retry; audio is not uploaded.
+        Molvy needs a one-time download of the local speech model. Check your network connection and retry; audio is not uploaded.
         """
     }
     return """
@@ -3739,7 +3739,7 @@ func audioInputFailureDetail(errorDescription: String) -> String {
     return """
     \(errorDescription)
 
-    Parakey rebuilt the audio engine and retried microphone startup, but CoreAudio is still refusing to start the input unit. If this began after sleep/wake or an audio-device change, restart CoreAudio with sudo killall coreaudiod or reboot the Mac, then retry audio startup.
+    Molvy rebuilt the audio engine and retried microphone startup, but CoreAudio is still refusing to start the input unit. If this began after sleep/wake or an audio-device change, restart CoreAudio with sudo killall coreaudiod or reboot the Mac, then retry audio startup.
     """
 }
 
@@ -4003,7 +4003,7 @@ func hotkeyPreferenceUpdateResult(
     guard persisted == recordable else {
         return .rolledBack(
             previous: previous,
-            message: "Parakey could not save that hotkey, so it kept \(previous.name)."
+            message: "Molvy could not save that hotkey, so it kept \(previous.name)."
         )
     }
 
@@ -4112,7 +4112,7 @@ final class HotkeyRecorderController: NSObject, NSWindowDelegate {
                               action: nil)
         super.init()
 
-        panel.title = "VoiceSwap"
+        panel.title = "Molvy"
         panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.delegate = self
@@ -4977,7 +4977,7 @@ enum PendingDictationRecovery {
     private static let magic = Data("SDAR".utf8)
 
     static func directoryURL() throws -> URL {
-        let url = try superDictateApplicationSupportDirectory()
+        let url = try molvyApplicationSupportDirectory()
             .appendingPathComponent(directoryName, isDirectory: true)
         try FileManager.default.createDirectory(at: url,
                                                 withIntermediateDirectories: true,
@@ -5087,7 +5087,7 @@ enum PendingDictationRecovery {
 
 final class PendingDictationJournal: @unchecked Sendable {
     let url: URL
-    private let queue = DispatchQueue(label: "SuperDictate.PendingDictationJournal",
+    private let queue = DispatchQueue(label: "Molvy.PendingDictationJournal",
                                       qos: .utility)
     private var fileDescriptor: Int32
     private var didLogWriteFailure = false
@@ -5440,7 +5440,7 @@ final class AudioCapture: @unchecked Sendable {
         let inputFormat = input.inputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw NSError(
-                domain: "SuperDictate.AudioCapture",
+                domain: "Molvy.AudioCapture",
                 code: -2,
                 userInfo: [NSLocalizedDescriptionKey: "The selected microphone has no active audio stream."]
             )
@@ -5452,7 +5452,7 @@ final class AudioCapture: @unchecked Sendable {
             interleaved: false
         ) else {
             throw NSError(
-                domain: "SuperDictate.AudioCapture",
+                domain: "Molvy.AudioCapture",
                 code: -3,
                 userInfo: [NSLocalizedDescriptionKey: "Could not create the transcription audio format."]
             )
@@ -5462,7 +5462,7 @@ final class AudioCapture: @unchecked Sendable {
         let mixToMono = inputFormat.channelCount > 1 && sourceFormat.channelCount == 1
         guard let newConverter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
             throw NSError(
-                domain: "SuperDictate.AudioCapture",
+                domain: "Molvy.AudioCapture",
                 code: -4,
                 userInfo: [NSLocalizedDescriptionKey: "Could not convert audio from the selected microphone."]
             )
@@ -5700,7 +5700,7 @@ final class AudioConverterInputProvider: @unchecked Sendable {
 // Actors are reentrant at suspension points: while
 // `await asr.transcribe(...)` is suspended, a second transcribe()
 // call would enter the actor and start concurrent inference. The
-// real guard is ParakeyApp.isBusy, which ensures the app never
+// real guard is MolvyApp.isBusy, which ensures the app never
 // issues a second transcribe while one is in flight. The `inFlight`
 // flag below is a cheap defensive backstop should that invariant
 // ever break: it refuses (and, in DEBUG, asserts on) a re-entrant
@@ -5803,11 +5803,11 @@ actor TranscriptionWorker {
                                language: Language? = nil,
                                requestedAt: TimeInterval) async throws -> TranscriptionWorkerResult {
         let workerEnteredAt = ProcessInfo.processInfo.systemUptime
-        guard let engine else { throw NSError(domain: "Parakey", code: -2) }
+        guard let engine else { throw NSError(domain: "Molvy", code: -2) }
         guard !inFlight else {
-            log("ASR: transcribe re-entered while another transcription is in flight — refusing (ParakeyApp.isBusy should make this impossible)")
+            log("ASR: transcribe re-entered while another transcription is in flight — refusing (MolvyApp.isBusy should make this impossible)")
             assertionFailure("TranscriptionWorker.transcribe re-entered across a suspension point")
-            throw NSError(domain: "Parakey", code: -3)
+            throw NSError(domain: "Molvy", code: -3)
         }
         inFlight = true
         defer { inFlight = false }
@@ -5844,11 +5844,11 @@ actor TranscriptionWorker {
                                 requestedAt: TimeInterval,
                                 progressHandler: @escaping @Sendable (Double) -> Void) async throws -> TranscriptionWorkerResult {
         let workerEnteredAt = ProcessInfo.processInfo.systemUptime
-        guard let engine else { throw NSError(domain: "Parakey", code: -2) }
+        guard let engine else { throw NSError(domain: "Molvy", code: -2) }
         guard !inFlight else {
             log("ASR: file transcription re-entered while inference is in flight — refusing")
             assertionFailure("TranscriptionWorker.transcribe(fileURL:) re-entered across a suspension point")
-            throw NSError(domain: "Parakey", code: -3)
+            throw NSError(domain: "Molvy", code: -3)
         }
         inFlight = true
         defer { inFlight = false }
@@ -6603,10 +6603,17 @@ enum AIKeyStore {
         }
     }
 
-    private static let service = "com.local.superdictate.ai"
+    private static let service = "app.molvy.mac.ai"
+    /// Service used by SuperDictate and VoiceSwap. Read once and copied
+    /// into `service`; the legacy item is left in place.
+    private static let legacyService = "com.local.superdictate.ai"
     private static let account = "api-key"
 
     private static var baseQuery: [String: Any] {
+        query(service: service)
+    }
+
+    private static func query(service: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -6615,7 +6622,18 @@ enum AIKeyStore {
     }
 
     static func read() -> String? {
-        var query = baseQuery
+        if let key = read(service: service) { return key }
+        guard let legacyKey = read(service: legacyService) else { return nil }
+        do {
+            try write(legacyKey)
+        } catch {
+            log("AIKeyStore: legacy key migration failed: \(error.localizedDescription)")
+        }
+        return legacyKey
+    }
+
+    private static func read(service: String) -> String? {
+        var query = query(service: service)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -6632,7 +6650,7 @@ enum AIKeyStore {
         let data = Data(key.utf8)
         var query = baseQuery
         let status: OSStatus
-        if read() != nil {
+        if read(service: service) != nil {
             status = SecItemUpdate(query as CFDictionary,
                                    [kSecValueData as String: data] as CFDictionary)
         } else {
@@ -6794,7 +6812,7 @@ enum SystemAudio {
     // thread (this serial queue or, for the launch-time sync calls,
     // the main thread), which satisfies NSAppleScript's
     // not-thread-safe contract.
-    private static let queue = DispatchQueue(label: "ParakeySystemAudio", qos: .userInitiated)
+    private static let queue = DispatchQueue(label: "MolvySystemAudio", qos: .userInitiated)
 
     /// nil = the query itself failed, as opposed to a definitive
     /// muted/unmuted answer.
@@ -7096,7 +7114,7 @@ func diagnosticBulletLines(_ lines: [String], emptyText: String) -> String {
 
 func diagnosticsReportText(from snapshot: DiagnosticsReportSnapshot) -> String {
     """
-    Parakey diagnostics
+    Molvy diagnostics
     Generated: \(snapshot.generated)
     App version: \(snapshot.appVersion) (\(snapshot.appBuild))
     macOS: \(snapshot.macOS)
@@ -7239,7 +7257,7 @@ func isNewer(_ candidate: String, than current: String) -> Bool {
 // Single class that owns the lifecycle and the AppKit menu-bar UI.
 // All UI state lives here; subsystems (HotkeyListener, AudioCapture,
 // TranscriptionWorker, UpdateCheck, …) hold their own state but
-// call back into `ParakeyApp` for anything that touches the menu.
+// call back into `MolvyApp` for anything that touches the menu.
 
 enum DictationReleaseShortcut: Equatable {
     case standard
@@ -7391,7 +7409,7 @@ final class UpdateProgressAppDelegate: NSObject, NSApplicationDelegate, NSWindow
                               styleMask: [.titled, .closable],
                               backing: .buffered,
                               defer: false)
-        window.title = t("Обновление SuperDictate", "Updating SuperDictate")
+        window.title = t("Обновление Molvy", "Updating Molvy")
         window.isReleasedWhenClosed = false
         window.delegate = self
         self.window = window
@@ -7403,13 +7421,13 @@ final class UpdateProgressAppDelegate: NSObject, NSApplicationDelegate, NSWindow
         root.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 16, right: 20)
         root.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = updateProgressLabel(t("Обновление SuperDictate до v\(launch.targetVersion)",
-                                          "Updating SuperDictate to v\(launch.targetVersion)"),
+        let title = updateProgressLabel(t("Обновление Molvy до v\(launch.targetVersion)",
+                                          "Updating Molvy to v\(launch.targetVersion)"),
                                         font: .systemFont(ofSize: 18, weight: .semibold))
         messageLabel = updateProgressLabel(t("Запускаю обновление…", "Starting update…"),
                                            font: .systemFont(ofSize: 13, weight: .medium))
-        detailLabel = updateProgressLabel(t("SuperDictate автоматически откроется после установки.",
-                                             "SuperDictate will reopen automatically when the update finishes."),
+        detailLabel = updateProgressLabel(t("Molvy автоматически откроется после установки.",
+                                             "Molvy will reopen automatically when the update finishes."),
                                           font: .systemFont(ofSize: 12),
                                           color: .secondaryLabelColor)
         detailLabel.preferredMaxLayoutWidth = 390
@@ -7522,12 +7540,12 @@ final class UpdateProgressAppDelegate: NSObject, NSApplicationDelegate, NSWindow
             detailLabel.stringValue = t("Старая версия закрыта, новая устанавливается. Приложение откроется автоматически.",
                                         "The old version has closed while the new one is installed. It will reopen automatically.")
         case "relaunching":
-            detailLabel.stringValue = t("Запускаю новую версию SuperDictate.",
-                                        "Opening the new version of SuperDictate.")
+            detailLabel.stringValue = t("Запускаю новую версию Molvy.",
+                                        "Opening the new version of Molvy.")
             scheduleClose(after: 0.5)
         default:
-            detailLabel.stringValue = t("SuperDictate автоматически откроется после установки.",
-                                        "SuperDictate will reopen automatically when the update finishes.")
+            detailLabel.stringValue = t("Molvy автоматически откроется после установки.",
+                                        "Molvy will reopen automatically when the update finishes.")
         }
     }
 
@@ -8283,7 +8301,7 @@ final class DictationSpeechTimeChartView: NSView {
 }
 
 @MainActor
-final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private struct CachedInsertionTarget {
         let target: FocusedInsertionTargetFrame
         let windowFrame: NSRect?
@@ -8483,7 +8501,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// `correctionSyncScanInFlight` (main-actor) guarantees scans
     /// never overlap; results hop back to the main actor, where the
     /// existing merge/apply logic runs unchanged.
-    private static let correctionSyncScanQueue = DispatchQueue(label: "ParakeyCorrectionSyncScan",
+    private static let correctionSyncScanQueue = DispatchQueue(label: "MolvyCorrectionSyncScan",
                                                                qos: .utility)
     private var correctionSyncScanInFlight = false
     /// Scan request that arrived while a scan was in flight; re-issued
@@ -8628,7 +8646,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func openControlPanelFromAgent() {
-        if SuperDictateControlPanelRegistry.activateExistingPanelIfPresent() {
+        if MolvyControlPanelRegistry.activateExistingPanelIfPresent() {
             log("control panel activated from agent")
             return
         }
@@ -8835,7 +8853,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             recordStartupFailure(
                 stage: .hotkeyListener,
                 error: NSError(
-                    domain: "SuperDictate",
+                    domain: "Molvy",
                     code: -6,
                     userInfo: [NSLocalizedDescriptionKey: "The hotkey listener could not resume after shortcut capture."]
                 ),
@@ -8915,7 +8933,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let normalizedTempRoot = tempRoot.hasSuffix("/") ? tempRoot : "\(tempRoot)/"
 
         guard url.lastPathComponent == CORRECTIONS_FILE_NAME,
-              folder.lastPathComponent.hasPrefix("Parakey-"),
+              folder.lastPathComponent.hasPrefix("Molvy-"),
               folder.path.hasPrefix(normalizedTempRoot)
         else {
             log("correction share cleanup skipped (\(reason)): unexpected temp file")
@@ -9508,7 +9526,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // finds it under that path automatically; Bundle.module is
         // deliberately not used here so codesign --deep doesn't have
         // to grapple with a SwiftPM resource bundle.
-        let image = NSImage(named: "parakey-menubar")
+        let image = NSImage(named: "molvy-menubar")
         image?.isTemplate = true
         image?.size = NSSize(width: 18, height: 18)
         templateImage = image
@@ -9517,10 +9535,10 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         button.image = image
         button.imagePosition = .imageOnly
         if image == nil {
-            button.title = "Parakey"
-            log("statusItem: parakey-menubar.png not in Bundle.main — text fallback")
+            button.title = "Molvy"
+            log("statusItem: molvy-menubar.png not in Bundle.main — text fallback")
         }
-        button.toolTip = "Parakey"
+        button.toolTip = "Molvy"
     }
 
     private func concealMenuBarIcon() {
@@ -10807,7 +10825,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         proc.arguments = [
             "-c",
             systemAudioMuteWatchdogScript(),
-            "parakey-audio-watchdog",
+            "molvy-audio-watchdog",
             "\(getpid())",
             systemAudioMuteMarkerURL().path,
         ]
@@ -11494,7 +11512,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     ).text
                     guard !processed.isEmpty else {
                         throw NSError(
-                            domain: "SuperDictate.AudioFileTranscription",
+                            domain: "Molvy.AudioFileTranscription",
                             code: 1,
                             userInfo: [NSLocalizedDescriptionKey: "Speech was not recognized."]
                         )
@@ -11898,8 +11916,8 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func confirmStopDictation() -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Stop VoiceSwap?"
-        alert.informativeText = "The \(hotkey.hotkey.name) dictation shortcut will stop until you open SuperDictate again. Use Close to hide windows while keeping dictation running."
+        alert.messageText = "Stop Molvy?"
+        alert.informativeText = "The \(hotkey.hotkey.name) dictation shortcut will stop until you open Molvy again. Use Close to hide windows while keeping dictation running."
         alert.addButton(withTitle: "Keep Running")
         alert.addButton(withTitle: "Stop Dictation")
         return alert.runModal() == .alertSecondButtonReturn
@@ -11931,9 +11949,9 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showAppForModal()
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "VoiceSwap Reopened After an Unexpected Exit"
+        alert.messageText = "Molvy Reopened After an Unexpected Exit"
         alert.informativeText = """
-            Parakey appears to have exited last time without a normal shutdown. Nothing was sent anywhere.
+            Molvy appears to have exited last time without a normal shutdown. Nothing was sent anywhere.
 
             You can copy a privacy-safe diagnostics report or open the local log if you want to file an issue.
             """
@@ -11955,7 +11973,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.title = "Save Diagnostics"
         panel.message = "Save a privacy-safe diagnostics report for a GitHub issue."
         panel.prompt = "Save"
-        panel.nameFieldStringValue = "Parakey Diagnostics.txt"
+        panel.nameFieldStringValue = "Molvy Diagnostics.txt"
         panel.allowedContentTypes = [.plainText]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -12120,7 +12138,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // in the menu that gets such an indicator — every other row
         // sits flush against the left edge. The wrapper produces the
         // identical behaviour with no auto-glyph.
-        let quit = NSMenuItem(title: "Quit VoiceSwap",
+        let quit = NSMenuItem(title: "Quit Molvy",
                               action: #selector(quitClicked(_:)),
                               keyEquivalent: "q")
         quit.target = self
@@ -12177,7 +12195,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         sub.addItem(.separator())
 
-        let about = NSMenuItem(title: "About VoiceSwap",
+        let about = NSMenuItem(title: "About Molvy",
                                action: #selector(showAboutClicked(_:)),
                                keyEquivalent: "")
         about.target = self
@@ -12269,7 +12287,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if isCoreRuntimeReady {
             return "Starting hotkey listener…"
         }
-        return "VoiceSwap is not ready"
+        return "Molvy is not ready"
     }
 
     private func diagnosticsText() -> String {
@@ -12277,12 +12295,12 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let bundlePath = Bundle.main.bundlePath
         let installKind: String
         let homeApplications = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Applications/VoiceSwap.app").path
-        if bundlePath == "/Applications/VoiceSwap.app" || bundlePath == "/Applications/SuperDictate.app" {
+            .appendingPathComponent("Applications/Molvy.app").path
+        if bundlePath == "/Applications/Molvy.app" {
             installKind = "Applications app"
         } else if bundlePath == homeApplications {
             installKind = "user Applications app"
-        } else if bundlePath == "/tmp/SuperDictate-dev.app" {
+        } else if bundlePath == "/tmp/Molvy-dev.app" {
             installKind = "signed dev app"
         } else {
             installKind = "other"
@@ -12446,7 +12464,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                               styleMask: [.titled, .closable],
                               backing: .buffered,
                               defer: false)
-        window.title = "Set Up VoiceSwap"
+        window.title = "Set Up Molvy"
         window.isReleasedWhenClosed = false
         window.delegate = self
         setupChecklistWindow = window
@@ -12509,8 +12527,8 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         root.edgeInsets = NSEdgeInsets(top: 20, left: 22, bottom: 18, right: 22)
         root.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = setupLabel("Set Up VoiceSwap", font: .systemFont(ofSize: 22, weight: .semibold))
-        let subtitle = setupLabel("Finish these checks before dictating. VoiceSwap keeps this setup local to your Mac.",
+        let title = setupLabel("Set Up Molvy", font: .systemFont(ofSize: 22, weight: .semibold))
+        let subtitle = setupLabel("Finish these checks before dictating. Molvy keeps this setup local to your Mac.",
                                   font: .systemFont(ofSize: 13),
                                   color: .secondaryLabelColor)
         subtitle.preferredMaxLayoutWidth = 476
@@ -12528,7 +12546,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         root.addArrangedSubview(makeHotkeySetupRow())
 
         if !setupChecklistIsComplete {
-            let tip = setupLabel("Tip: If macOS does not show a permission prompt, click 'Open Settings' and enable VoiceSwap in the displayed privacy section.",
+            let tip = setupLabel("Tip: If macOS does not show a permission prompt, click 'Open Settings' and enable Molvy in the displayed privacy section.",
                                  font: .systemFont(ofSize: 11),
                                  color: .secondaryLabelColor)
             tip.preferredMaxLayoutWidth = 476
@@ -12587,7 +12605,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func setupChecklistSummary() -> String {
         setupChecklistIsComplete
-            ? "Setup is complete. Use SuperDictate from the Dock or shortcuts."
+            ? "Setup is complete. Use Molvy from the Dock or shortcuts."
             : "You can close this window; the menu will keep tracking setup."
     }
 
@@ -12648,9 +12666,9 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .microphone:
             return "Captures your voice while dictating. Click 'Grant', then click 'OK' in the macOS prompt."
         case .accessibility:
-            return "Pastes the transcript at your cursor. Click 'Grant' to open System Settings → Privacy & Security → Accessibility, then enable the toggle next to 'SuperDictate'."
+            return "Pastes the transcript at your cursor. Click 'Grant' to open System Settings → Privacy & Security → Accessibility, then enable the toggle next to 'Molvy'."
         case .inputMonitoring:
-            return "Lets SuperDictate detect the dictation hotkey. Click 'Grant' to open System Settings → Privacy & Security → Input Monitoring, then enable the toggle next to 'SuperDictate'."
+            return "Lets Molvy detect the dictation hotkey. Click 'Grant' to open System Settings → Privacy & Security → Input Monitoring, then enable the toggle next to 'Molvy'."
         }
     }
 
@@ -12876,13 +12894,13 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             launchAtLogin.state = .on
         case .requiresApproval:
             launchAtLogin.state = .mixed
-            launchAtLogin.toolTip = "Approve SuperDictate in System Settings → General → Login Items."
+            launchAtLogin.toolTip = "Approve Molvy in System Settings → General → Login Items."
         default:
             launchAtLogin.state = .off
         }
         sub.addItem(launchAtLogin)
 
-        let dock = NSMenuItem(title: "Show SuperDictate in Dock",
+        let dock = NSMenuItem(title: "Show Molvy in Dock",
                               action: #selector(toggleDock(_:)),
                               keyEquivalent: "")
         dock.target = self
@@ -13414,7 +13432,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showAppForModal()
         let panel = NSOpenPanel()
         panel.title = "Import Text Corrections"
-        panel.message = "Choose a Parakey corrections file to import."
+        panel.message = "Choose a Molvy corrections file to import."
         panel.prompt = "Import"
         panel.allowedContentTypes = [TranscriptCorrectionsTransfer.contentType]
         panel.allowsMultipleSelection = false
@@ -13449,7 +13467,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             cleanupPendingSharedCorrections(reason: "new share")
 
             let folder = FileManager.default.temporaryDirectory
-                .appendingPathComponent("Parakey-\(UUID().uuidString)", isDirectory: true)
+                .appendingPathComponent("Molvy-\(UUID().uuidString)", isDirectory: true)
             let url = folder.appendingPathComponent(CORRECTIONS_FILE_NAME)
             try TranscriptCorrectionsTransfer.write(settings.transcriptCorrections, to: url)
             pendingSharedCorrectionsURL = url
@@ -13477,9 +13495,9 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let alert = NSAlert()
         alert.messageText = "Set Up Text Correction Sync"
         alert.informativeText = """
-            Parakey can keep corrections in one local file. Put that file in iCloud Drive, Dropbox, Syncthing, or another synced folder to keep multiple Macs aligned without a Parakey account.
+            Molvy can keep corrections in one local file. Put that file in iCloud Drive, Dropbox, Syncthing, or another synced folder to keep multiple Macs aligned without a Molvy account.
 
-            Parakey only reads and writes the file you choose.
+            Molvy only reads and writes the file you choose.
             """
         alert.addButton(withTitle: "Create Sync File")
         alert.addButton(withTitle: "Use Existing File")
@@ -13505,7 +13523,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Stop Syncing Text Corrections?"
-        alert.informativeText = "Parakey will keep the corrections already on this Mac. The sync file will not be deleted."
+        alert.informativeText = "Molvy will keep the corrections already on this Mac. The sync file will not be deleted."
         alert.addButton(withTitle: "Stop Syncing")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -13561,7 +13579,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showAppForModal()
         let panel = NSSavePanel()
         panel.title = "Create Text Correction Sync File"
-        panel.message = "Choose where Parakey should keep the sync file. A folder synced by iCloud Drive or another provider works best."
+        panel.message = "Choose where Molvy should keep the sync file. A folder synced by iCloud Drive or another provider works best."
         panel.prompt = "Create"
         panel.nameFieldStringValue = CORRECTIONS_FILE_NAME
         panel.allowedContentTypes = [TranscriptCorrectionsTransfer.contentType]
@@ -13582,7 +13600,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showAppForModal()
         let panel = NSOpenPanel()
         panel.title = "Choose Text Correction Sync File"
-        panel.message = "Choose an existing Parakey corrections file."
+        panel.message = "Choose an existing Molvy corrections file."
         panel.prompt = "Use File"
         panel.allowedContentTypes = [TranscriptCorrectionsTransfer.contentType]
         panel.allowsMultipleSelection = false
@@ -13863,7 +13881,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .fingerprintUnavailable:
             if presentErrors {
                 showCorrectionTransferError(title: "Sync Failed",
-                                            message: "Parakey could not find the selected sync file.")
+                                            message: "Molvy could not find the selected sync file.")
             }
         case .unchanged:
             break
@@ -13980,7 +13998,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showCorrectionTransferError(
             title: "Text Correction Sync Conflict",
             message: """
-            The sync file changed before this Mac wrote its latest text correction edits. Parakey kept the corrections on this Mac and stopped syncing so it would not overwrite the file.
+            The sync file changed before this Mac wrote its latest text correction edits. Molvy kept the corrections on this Mac and stopped syncing so it would not overwrite the file.
 
             Reconnect the sync file after importing or resolving the conflicting correction\(conflictingSources.count == 1 ? "" : "s"):
             \(examples)\(remainingText)
@@ -14001,7 +14019,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showCorrectionTransferError(
                 title: "Text Correction Sync Stopped",
                 message: """
-                Parakey stopped syncing because the selected corrections file is no longer safe to use.
+                Molvy stopped syncing because the selected corrections file is no longer safe to use.
 
                 \(error.localizedDescription)
                 """
@@ -14028,7 +14046,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showAppForModal()
         let alert = NSAlert()
         alert.messageText = existing == nil ? "Add Text Correction" : "Edit Text Correction"
-        alert.informativeText = "Add the incorrect text Parakey typed, then the text it should paste instead."
+        alert.informativeText = "Add the incorrect text Molvy typed, then the text it should paste instead."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
 
@@ -14219,7 +14237,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.recordStartupFailure(
                     stage: .hotkeyListener,
                     error: NSError(
-                        domain: "Parakey",
+                        domain: "Molvy",
                         code: -5,
                         userInfo: [
                             NSLocalizedDescriptionKey: "The hotkey listener could not restart after recording a hotkey."
@@ -14425,7 +14443,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func showAboutClicked(_ sender: NSMenuItem) {
         showAppForModal()
         let alert = NSAlert()
-        alert.messageText = "VoiceSwap \(currentBundleVersion())"
+        alert.messageText = "Molvy \(currentBundleVersion())"
         alert.informativeText = """
             Lightweight push-to-talk dictation for Apple Silicon Macs.
 
@@ -14437,14 +14455,14 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Network: model download, optional update check and install.
             Permissions: microphone audio, paste-at-cursor, push-to-talk hotkey.
 
-            Open source, based on Parakey by Richard Courtman.
-            github.com/Vasya2004/VoiceSwap · MIT licensed
+            Open source, based on SuperDictate and on Parakey by Richard Courtman.
+            github.com/Vasya2004/Molvy · MIT licensed
             """
         // Use our app icon instead of NSAlert's default exclamation
-        // mark. .icns lives in Contents/Resources/VoiceSwap.icns;
+        // mark. .icns lives in Contents/Resources/Molvy.icns;
         // NSImage(named:) on Bundle.main resolves it by filename
         // sans extension.
-        if let icon = NSImage(named: "VoiceSwap") {
+        if let icon = NSImage(named: "Molvy") {
             alert.icon = icon
         }
         alert.addButton(withTitle: "OK")
@@ -14565,7 +14583,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showReleaseNotes(for release: GitHubRelease) {
         showAppForModal()
         let alert = NSAlert()
-        alert.messageText = "Parakey v\(release.version)"
+        alert.messageText = "Molvy v\(release.version)"
         var body = release.body.trimmingCharacters(in: .whitespacesAndNewlines)
         if body.isEmpty { body = "(No release notes available for this version.)" }
         else if body.count > 1500 { body = String(body.prefix(1500)) + "\n\n…" }
@@ -14657,7 +14675,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showUpdateAvailableAlert(for release: GitHubRelease, currentVersion: String) {
         showAppForModal()
         let alert = NSAlert()
-        alert.messageText = "Parakey v\(release.version) is available"
+        alert.messageText = "Molvy v\(release.version) is available"
         alert.informativeText = "You're running v\(currentVersion). Nothing is installed unless you choose Update Now."
         alert.addButton(withTitle: "Update Now")
         alert.addButton(withTitle: "What's New")
@@ -14725,7 +14743,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showAppForModal()
         let language = settings.interfaceLanguage
         let alert = NSAlert()
-        alert.messageText = localizedText("VoiceSwap актуален", "VoiceSwap is up to date", language: language)
+        alert.messageText = localizedText("Molvy актуален", "Molvy is up to date", language: language)
         alert.informativeText = localizedText("Установлена версия v\(currentVersion).",
                                               "You're running v\(currentVersion).", language: language)
         alert.addButton(withTitle: "OK")
@@ -14745,8 +14763,8 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func startUpdate(for release: GitHubRelease) {
         showManualUpdateRequired(
             for: release,
-            reason: localizedText("Чтобы обновить VoiceSwap, запустите установщик ещё раз.",
-                                  "VoiceSwap updates by running the installer again.",
+            reason: localizedText("Чтобы обновить Molvy, запустите установщик ещё раз.",
+                                  "Molvy updates by running the installer again.",
                                   language: settings.interfaceLanguage)
         )
     }
@@ -14763,7 +14781,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         \(localizedText("Выполните эту команду в Терминале:", "To update, run this command in Terminal:", language: language))
 
-        \(VOICESWAP_INSTALL_COMMAND)
+        \(MOLVY_INSTALL_COMMAND)
         """
         alert.addButton(withTitle: localizedText("Открыть страницу релиза", "Open Release Page", language: language))
         alert.addButton(withTitle: localizedText("Закрыть", "Close", language: language))
@@ -14786,7 +14804,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         \(localizedText("Обновить можно из Терминала:", "You can update from Terminal:", language: language))
 
-        \(VOICESWAP_INSTALL_COMMAND)
+        \(MOLVY_INSTALL_COMMAND)
         """
         alert.addButton(withTitle: "OK")
         alert.runModal()
@@ -14797,7 +14815,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// waitUntilExit() here would stall every keystroke system-wide
     /// (and a >1 s stall makes macOS disable the tap), so the check
     /// runs on a background queue and reports back to the main actor.
-    private static let brewPreflightQueue = DispatchQueue(label: "ParakeyBrewPreflight",
+    private static let brewPreflightQueue = DispatchQueue(label: "MolvyBrewPreflight",
                                                           qos: .userInitiated)
 
     private func isBrewInstall(brewPath: String,
@@ -14879,14 +14897,14 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             statePath = try createPrivateUpdateProgressStateFile()
         } catch {
             log("update: creating progress state failed: \(error.localizedDescription)")
-            showUpdateCouldNotStart(detail: "VoiceSwap couldn't prepare the update progress window.")
+            showUpdateCouldNotStart(detail: "Molvy couldn't prepare the update progress window.")
             return
         }
 
         // Detached shell helper refreshes Homebrew, downloads the cask,
         // waits for THIS process to exit, upgrades/reinstalls the app,
         // verifies the installed bundle version, then re-opens
-        // /Applications/SuperDictate.app. We can't run the install step
+        // /Applications/Molvy.app. We can't run the install step
         // in-process because it replaces the bundle we're executing from.
         let script = updateHelperScript(pid: getpid(),
                                         brewPath: brewPath,
@@ -14903,7 +14921,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } catch {
             try? FileManager.default.removeItem(atPath: statePath)
             log("update: writing helper failed: \(error.localizedDescription)")
-            showUpdateCouldNotStart(detail: "VoiceSwap couldn't write the update helper script.")
+            showUpdateCouldNotStart(detail: "Molvy couldn't write the update helper script.")
             return
         }
         let helperLog: PrivateOutputFile
@@ -14913,7 +14931,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try? FileManager.default.removeItem(atPath: helperPath)
             try? FileManager.default.removeItem(atPath: statePath)
             log("update: opening helper log failed: \(error.localizedDescription)")
-            showUpdateCouldNotStart(detail: "VoiceSwap couldn't open the update helper log.")
+            showUpdateCouldNotStart(detail: "Molvy couldn't open the update helper log.")
             return
         }
 
@@ -14927,7 +14945,7 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try? FileManager.default.removeItem(atPath: statePath)
             helperLog.handle.closeFile()
             log("update: launching progress app failed: \(error.localizedDescription)")
-            showUpdateCouldNotStart(detail: "VoiceSwap couldn't open the update progress window.")
+            showUpdateCouldNotStart(detail: "Molvy couldn't open the update progress window.")
             return
         }
 
@@ -14943,9 +14961,9 @@ final class ParakeyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try? FileManager.default.removeItem(atPath: helperPath)
             helperLog.handle.closeFile()
             try? writePrivateUpdateProgressState(phase: "failed",
-                                                 message: "VoiceSwap couldn't launch the update helper.",
+                                                 message: "Molvy couldn't launch the update helper.",
                                                  to: statePath)
-            showUpdateCouldNotStart(detail: "VoiceSwap couldn't launch the update helper.")
+            showUpdateCouldNotStart(detail: "Molvy couldn't launch the update helper.")
             return
         }
         log("update helper spawned \(privacySafeLogPath(helperPath)), progress app \(privacySafeLogPath(progressAppPath)), logging to \(privacySafeLogPath(helperLog.path)); quitting for upgrade")
@@ -14965,7 +14983,7 @@ if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "--test-downloa
         do {
             var request = URLRequest(url: url)
             request.timeoutInterval = 5
-            _ = try await SuperDictateUpdateInstaller.streamDownload(request: request, maxBytes: limit,
+            _ = try await MolvyUpdateInstaller.streamDownload(request: request, maxBytes: limit,
                 to: URL(fileURLWithPath: CommandLine.arguments[3]))
             print("PASS download")
             exit(0)
@@ -14996,7 +15014,7 @@ if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--transcribe-d
     }
     RunLoop.main.run()
 }
-if let status = ParakeySelfTest.run(arguments: Array(CommandLine.arguments.dropFirst())) {
+if let status = MolvySelfTest.run(arguments: Array(CommandLine.arguments.dropFirst())) {
     exit(status)
 }
 #endif
@@ -15103,7 +15121,7 @@ if let diagnosticResult = runAudioCaptureDiagnostic(arguments: launchArguments) 
     exit(diagnosticResult)
 } else if launchArguments.first == RECORDING_HUD_EXPORT_ARGUMENT {
     guard launchArguments.count == 2 else {
-        fputs("usage: SuperDictate --export-hud-animation <frames-directory>\n", stderr)
+        fputs("usage: Molvy --export-hud-animation <frames-directory>\n", stderr)
         exit(EXIT_FAILURE)
     }
     do {
@@ -15127,8 +15145,9 @@ if let diagnosticResult = runAudioCaptureDiagnostic(arguments: launchArguments) 
     app.delegate = delegate
     app.run()
 } else if launchArguments.contains(AGENT_ARGUMENT) {
+    LegacyVoiceSwapMigration.runIfNeeded()
     app.setActivationPolicy(.accessory)
-    let delegate = ParakeyApp()
+    let delegate = MolvyApp()
     app.delegate = delegate
     // Refuse to start under a tampered launch environment that would
     // redirect FluidAudio's model download to an attacker-controlled host.
@@ -15137,7 +15156,8 @@ if let diagnosticResult = runAudioCaptureDiagnostic(arguments: launchArguments) 
     refuseHostileRegistryEnvironmentAndExit()
     app.run()
 } else {
-    let delegate = SuperDictateControlPanelApp()
+    LegacyVoiceSwapMigration.runIfNeeded()
+    let delegate = MolvyControlPanelApp()
     app.delegate = delegate
     app.run()
 }

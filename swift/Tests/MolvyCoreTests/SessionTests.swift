@@ -1,5 +1,5 @@
 import XCTest
-import VoiceSwapChecks
+import MolvyChecks
 
 final class SessionTests: XCTestCase {
     @MainActor func testInsertionRaces() async throws { try await runInsertionChecks() }

@@ -1,6 +1,6 @@
-# VoiceSwap
+# Molvy
 
-VoiceSwap — локальная диктовка для Mac: говорите, а приложение превращает речь в текст прямо в активном поле. Распознавание выполняется на устройстве, без отправки аудио в облако.
+Molvy — локальная диктовка для Mac: говорите, а приложение превращает речь в текст прямо в активном поле. Распознавание выполняется на устройстве, без отправки аудио в облако.
 
 Требуется Mac с Apple Silicon (M1 или новее) и macOS 14 или новее.
 
@@ -9,10 +9,10 @@ VoiceSwap — локальная диктовка для Mac: говорите, 
 Вставьте команду в Терминал:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Vasya2004/VoiceSwap/main/install-voiceswap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Vasya2004/Molvy/main/install-molvy.sh | bash
 ```
 
-Установщик проверяет SHA-256 скачанного релиза, обновляет существующую копию `VoiceSwap.app`; при новой установке использует `~/Applications` и открывает его. При первом запуске macOS попросит разрешения на микрофон, универсальный доступ и мониторинг ввода. Поскольку релизы пока подписаны ad-hoc, если macOS заблокирует первый запуск, откройте приложение через контекстное меню Finder → **Открыть**.
+Установщик проверяет SHA-256 скачанного релиза, обновляет существующую копию `Molvy.app`; при новой установке использует `~/Applications` и открывает его. При первом запуске macOS попросит разрешения на микрофон, универсальный доступ и мониторинг ввода. Поскольку релизы пока подписаны ad-hoc, если macOS заблокирует первый запуск, откройте приложение через контекстное меню Finder → **Открыть**.
 
 ## Горячие клавиши
 
@@ -27,10 +27,10 @@ curl -fsSL https://raw.githubusercontent.com/Vasya2004/VoiceSwap/main/install-vo
 ## Сборка из исходников
 
 ```bash
-git clone https://github.com/Vasya2004/VoiceSwap.git
-cd VoiceSwap
-swift run -c debug --package-path swift Parakey --self-test all
-SIGN_IDENTITY=- ./scripts/build-app.sh ./dist/VoiceSwap.app
+git clone https://github.com/Vasya2004/Molvy.git
+cd Molvy
+swift run -c debug --package-path swift Molvy --self-test all
+SIGN_IDENTITY=- ./scripts/build-app.sh ./dist/Molvy.app
 ./scripts/install-local.sh
 ```
 
@@ -40,23 +40,23 @@ SIGN_IDENTITY=- ./scripts/build-app.sh ./dist/VoiceSwap.app
 
 ## Лицензия и происхождение
 
-VoiceSwap распространяется по лицензии MIT и основан на [SuperDictate](https://github.com/shlgd/SuperDictate) и Parakey. См. [LICENSE](LICENSE).
+Molvy (ранее VoiceSwap) распространяется по лицензии MIT и основан на [SuperDictate](https://github.com/shlgd/SuperDictate) и [Parakey](https://github.com/rcourtman/parakey). См. [LICENSE](LICENSE).
 
 ## Локальная разработка и проверки
 
 ```bash
-swift run --package-path swift VoiceSwapCoreChecks
+swift run --package-path swift MolvyCoreChecks
 bash scripts/check.sh
 bash scripts/test-install.sh
 # Интеграционные проверки — отдельный явный запуск:
-swift run -c debug --package-path swift Parakey --self-test all
+swift run -c debug --package-path swift Molvy --self-test all
 ```
 
 При наличии Xcode: `swift test --package-path swift` запускает те же чистые проверки
-через XCTest. Для Command Line Tools используйте `VoiceSwapCoreChecks`.
+через XCTest. Для Command Line Tools используйте `MolvyCoreChecks`.
 
 Локальная установка: `scripts/install-local.sh`. Существующий сертификат подписи
-сохраняется; другой настроенный сертификат задаётся через `VOICESWAP_SIGN_IDENTITY`.
+сохраняется; другой настроенный сертификат задаётся через `MOLVY_SIGN_IDENTITY`.
 При отсутствии сертификата используется ad-hoc: после пересборки macOS может снова
 попросить разрешения. Сброс разрешений автоматически не выполняется.
 
@@ -71,12 +71,20 @@ swift run -c debug --package-path swift Parakey --self-test all
 `./uninstall.sh` удаляет приложение и автозапуск, сохраняя данные.
 `./uninstall.sh --purge-data` дополнительно удаляет настройки, историю, временное аудио,
 кеш и журналы приложения. Оба режима сохраняют исходники, резервные копии,
-Keychain-запись и общие модели FluidAudio. Путь можно задать через `VOICESWAP_APP_PATH`.
+Keychain-запись и общие модели FluidAudio. Путь можно задать через `MOLVY_APP_PATH`.
 
 ## Подготовка выпуска
 
-`scripts/prepare-release.sh <VoiceSwap.app> <каталог>` создаёт архив, SHA-256,
+`scripts/prepare-release.sh <Molvy.app> <каталог>` создаёт архив, SHA-256,
 `update.json` и тег из версии в Info.plist. Эта команда ничего не публикует.
 Workflow выпуска не перезаписывает существующий релиз и публикует согласованные
 артефакты только после проверок. Для нового выпуска увеличьте версию в Info.plist
 и установщике одновременно.
+
+## Переход с VoiceSwap
+
+Molvy — новое название VoiceSwap. При установке Molvy старая копия `VoiceSwap.app`
+останавливается и перемещается в Корзину, а при первом запуске Molvy переносит
+настройки, историю, незавершённые записи и AI-ключ. Старые данные не удаляются.
+Из-за нового идентификатора приложения macOS один раз заново попросит разрешения
+на микрофон, универсальный доступ и мониторинг ввода.
