@@ -1,5 +1,5 @@
 // Renders the Molvy app icon and menu bar icon.
-// The mark: a glassy tech-orange capsule holding a "voice → text" sign
+// The mark: a lit-glass tech-orange capsule holding a "voice → text" sign
 // (a short wave turning into dots).
 //
 // Usage (from the repository root): swift icon/render-final.swift
@@ -46,6 +46,9 @@ struct Style {
     var glowBlur: CGFloat = 40
     /// Glass capsule: no halo, slightly feathered edge, soft inner rim light and shade.
     var glass = false
+    /// Lit glass (Aqua-like): diagonal gradient from `mid` (top-left) to the lighter `core` (bottom-right),
+    /// a thin bright rim, no dark edge. Needs `glass`.
+    var lit = false
 }
 
 let styles: [String: Style] = [
@@ -54,6 +57,9 @@ let styles: [String: Style] = [
     "tech-light-soft": Style(darkTile: false, core: 0xFFB066, mid: 0xFF5A00, edge: 0xC23A00, glow: 0xE85002, glowAlpha: 0.18, glowBlur: 22),
     "tech-light-flat": Style(darkTile: false, core: 0xFFB066, mid: 0xFF5A00, edge: 0xC23A00, glow: 0x000000, glowAlpha: 0.0),
     "tech-glass": Style(darkTile: false, core: 0xFFB066, mid: 0xFF5A00, edge: 0xC23A00, glow: 0x000000, glowAlpha: 0, glass: true),
+    "lit": Style(darkTile: false, core: 0xFFA46B, mid: 0xFF5A00, edge: 0xFF5A00, glow: 0, glowAlpha: 0, glass: true, lit: true),
+    "lit-deep": Style(darkTile: false, core: 0xFF8A45, mid: 0xEE4A00, edge: 0xEE4A00, glow: 0, glowAlpha: 0, glass: true, lit: true),
+    "lit-soft": Style(darkTile: false, core: 0xFFC3A0, mid: 0xFF6414, edge: 0xFF6414, glow: 0, glowAlpha: 0, glass: true, lit: true),
     "tech-dark": Style(darkTile: true, core: 0xFFB066, mid: 0xFF5A00, edge: 0x8A2A0A, glow: 0xFF5A00, glowAlpha: 0.7),
     "silk": Style(darkTile: false, core: 0xFFE2D2, mid: 0xF15A3A, edge: 0xA6301F, glow: 0xF15A3A, glowAlpha: 0.4,
                   tileTop: 0xFFFDFB, tileBottom: 0xF3EEEA),
@@ -63,7 +69,7 @@ let styles: [String: Style] = [
                         tileTop: 0xFFFFFF, tileBottom: 0xF5F2F0, glowBlur: 90),
     "ember-dark": Style(darkTile: true, core: 0xFFD2A0, mid: 0xE85002, edge: 0x661F1A, glow: 0xE85002, glowAlpha: 0.85),
 ]
-let styleName = ProcessInfo.processInfo.environment["MOLVY_ICON_STYLE"] ?? "tech-glass"
+let styleName = ProcessInfo.processInfo.environment["MOLVY_ICON_STYLE"] ?? "lit"
 let style = styles[styleName]!
 
 // MARK: - Sign: three bars then three dots, centred on `center`.
@@ -149,9 +155,10 @@ func featheredMask(pixels px: Int, radius: CGFloat) -> CGImage {
 }
 
 /// Shadow cast inward from outside the capsule: a rim light or shade on the inner edge.
-func innerShadow(_ c: CGContext, _ pill: CGPath, offset dy: CGFloat, blur: CGFloat, color: CGColor, scale s: CGFloat) {
+func innerShadow(_ c: CGContext, _ pill: CGPath, dx: CGFloat = 0, offset dy: CGFloat, blur: CGFloat, color: CGColor,
+                 scale s: CGFloat) {
     c.saveGState(); c.addPath(pill); c.clip()
-    c.setShadow(offset: CGSize(width: 0, height: dy * s), blur: blur * s, color: color)
+    c.setShadow(offset: CGSize(width: dx * s, height: dy * s), blur: blur * s, color: color)
     let ring = CGMutablePath(); ring.addRect(pillRect.insetBy(dx: -200, dy: -200))
     ring.addPath(capsule(pill.boundingBox.insetBy(dx: -3, dy: -3)))  // hole a bit larger than the clip: no dark seam
     c.addPath(ring); c.setFillColor(rgb(0x000000)); c.fillPath(using: .evenOdd)
@@ -167,6 +174,25 @@ func drawGlassCapsule(_ c: CGContext) {
     c.setShadow(offset: CGSize(width: 0, height: -4 * s), blur: 10 * s, color: rgb(0x000000, 0.10))
     c.addPath(capsule(pillRect.insetBy(dx: 6, dy: 6))); c.setFillColor(rgb(style.mid)); c.fillPath()
     c.restoreGState()
+
+    if style.lit {
+        c.saveGState()
+        c.clip(to: CGRect(x: 0, y: 0, width: 1024, height: 1024), mask: featheredMask(pixels: px, radius: 3))
+        c.drawLinearGradient(gradient([(style.mid, 1, 0), (style.mid, 1, 0.2), (style.core, 1, 1)]),
+                             start: CGPoint(x: pillRect.minX + 60, y: pillRect.maxY + 40),
+                             end: CGPoint(x: pillRect.maxX - 40, y: pillRect.minY - 60), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        // Soft inner light so the body glows from within rather than reading as a flat fill.
+        c.drawRadialGradient(gradient([(0xFFFFFF, 0.16, 0), (0xFFFFFF, 0, 1)]),
+                             startCenter: CGPoint(x: pillRect.midX + 60, y: pillRect.midY - 20), startRadius: 0,
+                             endCenter: CGPoint(x: pillRect.midX + 60, y: pillRect.midY - 20), endRadius: 260, options: [])
+        c.restoreGState()
+        // Thin bright rim, strongest at the bottom right where the light exits.
+        let inner = capsule(pillRect.insetBy(dx: 2, dy: 2))
+        innerShadow(c, inner, offset: 0, blur: 5, color: rgb(0xFFFFFF, 0.55), scale: s)
+        innerShadow(c, inner, dx: -5, offset: 5, blur: 7, color: rgb(0xFFF1E6, 0.75), scale: s)
+        innerShadow(c, inner, offset: 0, blur: 34, color: rgb(0xFFFFFF, 0.18), scale: s)
+        return
+    }
 
     // Body with a softly feathered edge.
     c.saveGState()
