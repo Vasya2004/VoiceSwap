@@ -375,116 +375,6 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         return card
     }
 
-    func compactPermissionsCard() -> NSView {
-        let missing = Permission.allCases.filter { !Permissions.isGranted($0) }
-        let card = compactCard()
-        let content = NSStackView()
-        content.orientation = .vertical
-        content.alignment = .leading
-        content.spacing = 7
-        content.translatesAutoresizingMaskIntoConstraints = false
-
-        let header = NSStackView()
-        header.orientation = .horizontal
-        header.alignment = .centerY
-        header.spacing = 8
-        let color: NSColor = missing.isEmpty ? MolvyBrand.success : MolvyBrand.warning
-        header.addArrangedSubview(panelSymbol(missing.isEmpty ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
-                                              color: color,
-                                              description: t("Разрешения macOS", "macOS permissions"),
-                                              pointSize: 15))
-        header.addArrangedSubview(panelLabel(t("Разрешения macOS", "macOS permissions"),
-                                             size: 12.5,
-                                             weight: .semibold))
-        header.addArrangedSubview(NSView())
-        header.addArrangedSubview(panelLabel(
-            missing.isEmpty ? t("Все выданы", "All granted")
-                            : t("Нужно: \(missing.count)", "Missing: \(missing.count)"),
-            size: 11.5,
-            weight: .medium,
-            color: color
-        ))
-        content.addArrangedSubview(header)
-
-        if missing.isEmpty {
-            let ready = panelLabel(
-                t("Микрофон, вставка текста и глобальный хоткей доступны.",
-                  "Microphone, text insertion, and the global shortcut are available."),
-                size: 11,
-                color: .secondaryLabelColor
-            )
-            ready.toolTip = t("Molvy получил все три необходимых разрешения macOS.",
-                              "Molvy has all three required macOS permissions.")
-            content.addArrangedSubview(ready)
-        } else {
-            for permission in missing {
-                content.addArrangedSubview(compactPermissionRow(permission))
-            }
-        }
-        pin(content, inside: card, horizontal: 20, vertical: 16)
-        return card
-    }
-
-    func compactPermissionRow(_ permission: Permission) -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        let title = panelLabel(permissionTitle(permission), size: 11.5, weight: .medium)
-        title.toolTip = permissionDetail(permission)
-        let buttonTitle = (permissionClickCount[permission] ?? 0) >= 1
-            ? t("Открыть настройки", "Open Settings") : t("Разрешить", "Grant")
-        let button = panelButton(buttonTitle,
-                                 action: #selector(grantPermissionClicked(_:)),
-                                 enabled: serviceOperation == nil,
-                                 toolTip: t("Открыть системное разрешение: \(permissionTitle(permission))",
-                                            "Open the system permission: \(permissionTitle(permission))"))
-        button.controlSize = .small
-        button.tag = Permission.allCases.firstIndex(of: permission) ?? -1
-        row.addArrangedSubview(title)
-        row.addArrangedSubview(NSView())
-        row.addArrangedSubview(button)
-        return row
-    }
-
-    func compactUpdateCard() -> NSView {
-        let card = compactCard()
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 11
-        row.translatesAutoresizingMaskIntoConstraints = false
-
-        let presentation = compactUpdatePresentation()
-        row.addArrangedSubview(panelSymbol(presentation.symbol,
-                                           color: presentation.color,
-                                           description: t("Обновления", "Updates"),
-                                           pointSize: 17))
-        let text = NSStackView()
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 1
-        text.addArrangedSubview(panelLabel(presentation.title, size: 12.5, weight: .semibold))
-        let detail = panelLabel(presentation.detail, size: 11, color: .secondaryLabelColor)
-        detail.maximumNumberOfLines = 1
-        detail.lineBreakMode = .byTruncatingTail
-        detail.toolTip = presentation.detail
-        text.addArrangedSubview(detail)
-        row.addArrangedSubview(text)
-        row.addArrangedSubview(NSView())
-        if let buttonTitle = presentation.buttonTitle,
-           let action = presentation.action {
-            let button = panelButton(buttonTitle,
-                                     action: action,
-                                     enabled: presentation.buttonEnabled,
-                                     toolTip: presentation.buttonToolTip)
-            button.controlSize = .small
-            row.addArrangedSubview(button)
-        }
-        pin(row, inside: card, horizontal: 20, vertical: 16)
-        return card
-    }
-
     func compactUpdatePresentation() -> (symbol: String,
                                                    color: NSColor,
                                                    title: String,
@@ -766,47 +656,6 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
             try? FileManager.default.removeItem(at: progressAppURL)
             throw error
         }
-    }
-
-    func statusRow(title: String,
-                           detail: String,
-                           status: String,
-                           statusColor: NSColor,
-                           buttonTitle: String? = nil,
-                           action: Selector? = nil,
-                           tag: Int = 0,
-                           buttonEnabled: Bool = true,
-                           toolTip: String? = nil) -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 14
-
-        let text = NSStackView()
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 3
-        text.addArrangedSubview(panelLabel(title, size: 13, weight: .semibold))
-        let detailLabel = panelLabel(detail, size: 12, color: .secondaryLabelColor)
-        detailLabel.preferredMaxLayoutWidth = 440
-        text.addArrangedSubview(detailLabel)
-
-        let statusLabel = panelLabel(status, size: 12, weight: .medium, color: statusColor)
-        statusLabel.alignment = .right
-        statusLabel.setContentHuggingPriority(.required, for: .horizontal)
-
-        row.addArrangedSubview(text)
-        row.addArrangedSubview(NSView())
-        row.addArrangedSubview(statusLabel)
-        if let buttonTitle, let action {
-            let button = panelButton(buttonTitle,
-                                     action: action,
-                                     enabled: buttonEnabled,
-                                     toolTip: toolTip)
-            button.tag = tag
-            row.addArrangedSubview(button)
-        }
-        return row
     }
 
     func hotkeyRow(title: String,
@@ -1188,10 +1037,6 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         case removeFillerWords, feedbackSounds, muteWhileRecording, showWaveform
     }
 
-    func sectionHeader(_ title: String) -> NSView {
-        panelLabel(title.uppercased(), size: 11, weight: .semibold, color: .secondaryLabelColor)
-    }
-
     /// Строка «заголовок + пояснение + переключатель» для булевых опций черновика.
     func toggleRow(title: String, detail: String, option: DraftOption, isOn: Bool) -> NSView {
         let row = NSStackView()
@@ -1562,13 +1407,6 @@ final class MolvyControlPanelApp: NSObject, NSApplicationDelegate, NSWindowDeleg
         let box = NSBox()
         box.boxType = .separator
         return box
-    }
-
-    func triggerModeText() -> String {
-        switch settings.triggerMode {
-        case .hold: return t("Удерживать", "Press and hold")
-        case .toggle: return t("Нажать для старта и ещё раз для остановки", "Press to start, press again to stop")
-        }
     }
 
     func localizedCompletionBehavior(_ behavior: DictationCompletionBehavior) -> String {

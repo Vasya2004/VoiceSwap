@@ -66,9 +66,6 @@ let GITHUB_RELEASES_PAGE = URL(string: "https://github.com/Vasya2004/Molvy/relea
 let GITHUB_UPDATE_MANIFEST_URL = URL(string: "https://raw.githubusercontent.com/Vasya2004/Molvy/main/update.json")!
 let UPDATE_ARCHIVE_MAX_BYTES = 64 * 1024 * 1024
 let MOLVY_INSTALL_COMMAND = "curl -fsSL https://raw.githubusercontent.com/Vasya2004/Molvy/main/install-molvy.sh | bash"
-let HOMEBREW_CASK_TAP = "shlgd/superdictate"
-let HOMEBREW_CASK_TOKEN = "shlgd/superdictate/superdictate"
-let HOMEBREW_CASK_INSTALLED_TOKEN = "parakey"
 let INSTALLED_APP_BUNDLE_PATH = Bundle.main.bundleURL.pathExtension == "app"
     ? Bundle.main.bundleURL.path
     : "/Applications/Molvy.app"
@@ -93,8 +90,6 @@ let RECORDING_HUD_ANIMATE_IN_SECONDS = HUDMotion.openingSeconds
 let RECORDING_HUD_ANIMATE_OUT_SECONDS = HUDMotion.closingSeconds
 let RECORDING_HUD_TRANSCRIBING_RESOLVE_SECONDS: TimeInterval = 0.20
 let RECORDING_HUD_TRANSCRIBING_MIN_VISIBLE_SECONDS: TimeInterval = 0.24
-let RECORDING_HUD_TARGET_REFRESH_INTERVAL: TimeInterval = 0.16
-let RECORDING_HUD_TARGET_FOLLOW_RESPONSE: CGFloat = 22
 let RECORDING_HUD_TARGET_CACHE_MAX_AGE: TimeInterval = 10 * 60
 let RECORDING_HUD_DISPLAY_LINK_MIN_FPS: Float = 60
 let RECORDING_HUD_DISPLAY_LINK_MAX_FPS: Float = 120
@@ -2262,29 +2257,64 @@ func shouldRestartAudioInputForSettingsChange(previousPreference: String,
 
 final class Logger: @unchecked Sendable {
     static let shared = Logger()
+    /// Above this size the log is moved to `Molvy.log.1` (one generation is kept).
+    static let rotationBytes: UInt64 = 1024 * 1024
     private let url: URL
     private let q = DispatchQueue(label: "MolvyLogger")
+    /// Under launchd stderr goes to Molvy-agent.launchd.log, so echoing every line there
+    /// would keep a second, unrotated copy of the log. Echo only to a terminal.
+    private let echoToStandardError = isatty(STDERR_FILENO) != 0
+    private var writesSinceSizeCheck = 0
 
     var fileURL: URL { url }
 
     init() {
         let logs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Logs", isDirectory: true)
-        url = logs.appendingPathComponent("Molvy.log")
+        // Self-tests keep their noise out of the log people attach to bug reports.
+        if CommandLine.arguments.dropFirst().first == "--self-test" {
+            url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("Molvy-self-test.log")
+        } else {
+            url = logs.appendingPathComponent("Molvy.log")
+        }
     }
 
     func log(_ msg: String) {
         let stamp = ISO8601DateFormatter.timeOnly.string(from: Date())
         let line = "[\(stamp)] \(msg)\n"
         let data = Data(line.utf8)
-        FileHandle.standardError.write(data)
-        q.async { [url] in
+        if echoToStandardError { FileHandle.standardError.write(data) }
+        q.async { [self] in
             do {
+                rotateIfNeeded()
                 try appendPrivateLogData(data, to: url)
             } catch {
                 let fallback = "Logger: file write failed: \(error.localizedDescription)\n"
                 FileHandle.standardError.write(Data(fallback.utf8))
             }
+        }
+    }
+
+    private func rotateIfNeeded() {
+        writesSinceSizeCheck += 1
+        guard writesSinceSizeCheck >= 50 || writesSinceSizeCheck == 1 else { return }
+        writesSinceSizeCheck = 1
+        let fm = FileManager.default
+        guard let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.uint64Value,
+              size > Self.rotationBytes else { return }
+        let previous = url.appendingPathExtension("1")
+        try? fm.removeItem(at: previous)
+        try? fm.moveItem(at: url, to: previous)
+    }
+
+    /// The launchd log only receives crash output now; keep it private and bounded.
+    static func trimLaunchdLog(at path: String) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: path) else { return }
+        chmod(path, 0o600)
+        if let size = (try? fm.attributesOfItem(atPath: path)[.size] as? NSNumber)?.uint64Value,
+           size > rotationBytes {
+            truncate(path, 0)
         }
     }
 }
@@ -2364,16 +2394,6 @@ enum MolvyControlPanelRegistry {
             return true
         }
         return false
-    }
-
-    static func terminateExistingPanelIfPresent() -> Bool {
-        guard let pid = currentPanelPID() else { return false }
-        if let app = NSRunningApplication(processIdentifier: pid),
-           app.terminate() {
-            return true
-        }
-        kill(pid, SIGTERM)
-        return true
     }
 
     static func claimCurrentPanel() -> Bool {
@@ -2523,6 +2543,7 @@ enum MolvyAgentService {
 
         let logPath = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Logs/Molvy-agent.launchd.log").path
+        Logger.trimLaunchdLog(at: logPath)
         let plist: [String: Any] = [
             "Label": AGENT_LABEL,
             "ProgramArguments": [agentExecutablePath(), AGENT_ARGUMENT],
@@ -2958,7 +2979,7 @@ final class Settings: @unchecked Sendable {
         get {
             guard let raw = defaults.string(forKey: Self.keyInterfaceLanguage),
                   let language = InterfaceLanguage(rawValue: raw) else {
-                return .russian
+                return InterfaceLanguage.systemDefault
             }
             return language
         }
@@ -8486,7 +8507,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var recordingHUDAnimationToken = 0
     private var recordingHUDDisplayLink: CADisplayLink?
     private var lastRecordingHUDMotionAt: TimeInterval?
-    private var lastRecordingHUDTargetRefreshAt: TimeInterval?
     private var recordingHUDRevealStartedAt: TimeInterval?
     private var recordingHUDRevealFrom: CGFloat = 0
     private var recordingHUDRevealTo: CGFloat = 1
@@ -8562,7 +8582,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// True while the async brew-install preflight for "Update now"
     /// is running; guards against a second click spawning a second
     /// update helper.
-    private var isPreparingUpdate = false
     private var reminderPausedUpdateVersion: String?
     private var reminderPausedUntil: Date?
 
@@ -9712,7 +9731,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         recordingHUDInsertionTargetVisualFrame = nil
         recordingHUDFallbackWindowFrame = nil
         recordingHUDTranscribingStartedAt = nil
-        lastRecordingHUDTargetRefreshAt = nil
         recordingHUDRetargetWorkItem?.cancel()
         recordingHUDRetargetWorkItem = nil
         recordingHUDTargetSessionToken &+= 1
@@ -10015,33 +10033,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                       width: size.width, height: size.height)
     }
 
-    private func recordingHUDFrameInsideFallbackWindow(_ windowFrame: NSRect,
-                                                       size: NSSize) -> NSRect {
-        let screen = screenFor(point: NSPoint(x: windowFrame.midX, y: windowFrame.midY))
-        let visible = screen.visibleFrame
-        let contentInset = min(180, max(28, windowFrame.width * 0.15))
-        let preferredX = windowFrame.minX + contentInset
-        let preferredY = windowFrame.minY + min(96, max(44, windowFrame.height * 0.14))
-        let x = min(max(preferredX, visible.minX + 12), visible.maxX - size.width - 12)
-        let y = min(max(preferredY, visible.minY + 12), visible.maxY - size.height - 12)
-        return NSRect(x: x, y: y, width: size.width, height: size.height)
-    }
-
-    private func recordingHUDFrameAboveTarget(_ targetFrame: NSRect, size: NSSize) -> NSRect {
-        let center = NSPoint(x: targetFrame.midX, y: targetFrame.midY)
-        let visible = screenFor(point: center).visibleFrame
-        let gap: CGFloat = 12
-        let preferredX = targetFrame.minX + 6
-        let preferredY = targetFrame.maxY + gap + 8
-        let fallbackY = targetFrame.minY - gap - size.height
-        let y = preferredY + size.height <= visible.maxY - 8
-            ? preferredY
-            : fallbackY
-        let x = min(max(preferredX, visible.minX + 12), visible.maxX - size.width - 12)
-        let clampedY = min(max(y, visible.minY + 12), visible.maxY - size.height - 12)
-        return NSRect(x: x, y: clampedY, width: size.width, height: size.height)
-    }
-
     private func startRecordingHUDRevealAnimation(from: CGFloat,
                                                   to: CGFloat,
                                                   duration: TimeInterval,
@@ -10116,36 +10107,8 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
     }
 
-    private func requestRecordingHUDTarget(context: InsertionTargetQueryContext? = nil,
-                                           isInitial: Bool = false) {
-        guard isRecording, !recordingHUDTargetQueryInFlight else { return }
-        guard let context = context ?? insertionTargetQueryContext() else {
-            if isInitial {
-                recordingHUDWaitingForInitialTarget = false
-                if settings.showRecordingWaveform {
-                    showRecordingHUD(mode: .recording, level: recordingVisualLevel)
-                }
-            }
-            return
-        }
-
-        recordingHUDTargetQueryInFlight = true
-        let sessionToken = recordingHUDTargetSessionToken
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let result = await self.insertionTargetTracker.query(context: context)
-            guard self.recordingHUDTargetSessionToken == sessionToken,
-                  self.isRecording else {
-                return
-            }
-            self.recordingHUDTargetQueryInFlight = false
-            self.handleRecordingHUDTargetResult(result, isInitial: isInitial)
-        }
-    }
-
     private func handleRecordingHUDTargetResult(_ result: FocusedInsertionTargetQueryResult,
                                                 isInitial: Bool) {
-        lastRecordingHUDTargetRefreshAt = ProcessInfo.processInfo.systemUptime
         if let focusedWindowFrame = result.focusedWindowFrame {
             recordingHUDFallbackWindowFrame = focusedWindowFrame
         }
@@ -10245,21 +10208,10 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         recordingHUDTargetSessionToken &+= 1
         recordingHUDTargetQueryInFlight = false
         recordingHUDWaitingForInitialTarget = false
-        lastRecordingHUDTargetRefreshAt = nil
         if clearTarget {
             recordingHUDTargetStabilizer.reset(initialApplicationPID: nil)
             recordingHUDFallbackWindowFrame = nil
         }
-    }
-
-    private func refreshRecordingHUDInsertionTargetIfNeeded(at now: TimeInterval) {
-        guard isRecording else { return }
-        if let last = lastRecordingHUDTargetRefreshAt,
-           now - last < RECORDING_HUD_TARGET_REFRESH_INTERVAL {
-            return
-        }
-        lastRecordingHUDTargetRefreshAt = now
-        requestRecordingHUDTarget()
     }
 
     private func shouldUseRecordingHUDInsertionTarget(_ target: FocusedInsertionTargetFrame) -> Bool {
@@ -10301,14 +10253,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return screen
         }
         preconditionFailure("NSScreen.screens unexpectedly empty")
-    }
-
-    private func clampedRecordingHUDFrame(_ frame: NSRect) -> NSRect {
-        let screen = screenFor(point: NSPoint(x: frame.midX, y: frame.midY))
-        let visible = screen.visibleFrame
-        let x = min(max(frame.minX, visible.minX + 12), visible.maxX - frame.width - 12)
-        let y = min(max(frame.minY, visible.minY + 12), visible.maxY - frame.height - 12)
-        return NSRect(x: x, y: y, width: frame.width, height: frame.height)
     }
 
     private func finishBusyHUD() {
@@ -11494,26 +11438,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showHistoryOverlay()
     }
 
-    @objc private func copyLastHistoryOverlayClicked(_ sender: NSButton) {
-        guard let newest = visibleHistory.first else { return }
-        copyHistoryText(newest.text)
-    }
-
-    @objc private func clearHistoryOverlayClicked(_ sender: NSButton) {
-        guard !history.isEmpty else { return }
-        let count = history.count
-        history.removeAll()
-        historyOverlayPage = 0
-        settings.recentTranscriptEntries = []
-        log("history cleared from overlay (\(count) entries)")
-        rebuildMenu()
-        showHistoryOverlay()
-    }
-
-    @objc private func closeHistoryOverlayClicked(_ sender: NSButton) {
-        closeHistoryOverlay()
-    }
-
     private func closeHistoryOverlay() {
         guard let panel = historyOverlayWindow, historyOverlayPresented || panel.isVisible else { return }
         historyOverlayAnimationToken += 1
@@ -12115,34 +12039,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pb.clearContents()
         pb.setString(text, forType: .string)
         log("diagnostics copied to clipboard")
-    }
-
-    private func openDiagnosticLog() {
-        NSWorkspace.shared.open(Logger.shared.fileURL)
-        log("diagnostics log opened")
-    }
-
-    private func showPreviousExitNoticeIfAppropriate() {
-        guard !isTerminating else { return }
-        showAppForModal()
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "Molvy Reopened After an Unexpected Exit"
-        alert.informativeText = """
-            Molvy appears to have exited last time without a normal shutdown. Nothing was sent anywhere.
-
-            You can copy a privacy-safe diagnostics report or open the local log if you want to file an issue.
-            """
-        alert.addButton(withTitle: "Copy Diagnostics")
-        alert.addButton(withTitle: "Open Log")
-        alert.addButton(withTitle: "Not Now")
-
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn {
-            copyDiagnosticsToClipboard()
-        } else if response == .alertSecondButtonReturn {
-            openDiagnosticLog()
-        }
     }
 
     @objc private func saveDiagnosticsClicked(_ sender: NSMenuItem) {
@@ -14520,22 +14416,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         rebuildMenu()
     }
 
-    private func ensureLaunchAtLoginEnabled() {
-        switch SMAppService.mainApp.status {
-        case .enabled:
-            return
-        case .requiresApproval:
-            log("launch at login requires user approval")
-        default:
-            do {
-                try SMAppService.mainApp.register()
-                log("launch at login auto-enabled")
-            } catch {
-                log("launch at login auto-enable failed: \(error.localizedDescription)")
-            }
-        }
-    }
-
     private func showLaunchAtLoginError(_ error: Error) {
         showAppForModal()
         let alert = NSAlert()
@@ -14970,66 +14850,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func showUpdateCouldNotStart(detail: String) {
-        log("update: could not start helper: \(detail)")
-        showAppForModal()
-        let language = settings.interfaceLanguage
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = localizedText("Не удалось начать обновление", "Update couldn't start", language: language)
-        alert.informativeText = """
-        \(detail)
-
-        \(localizedText("Обновить можно из Терминала:", "You can update from Terminal:", language: language))
-
-        \(MOLVY_INSTALL_COMMAND)
-        """
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
-    }
-
-    /// `brew list --cask` routinely takes seconds. With the active
-    /// session-wide event tap on the main run loop, a synchronous
-    /// waitUntilExit() here would stall every keystroke system-wide
-    /// (and a >1 s stall makes macOS disable the tap), so the check
-    /// runs on a background queue and reports back to the main actor.
-    private static let brewPreflightQueue = DispatchQueue(label: "MolvyBrewPreflight",
-                                                          qos: .userInitiated)
-
-    private func isBrewInstall(brewPath: String,
-                               completion: @escaping @MainActor @Sendable (Bool) -> Void) {
-        guard Bundle.main.bundlePath == INSTALLED_APP_BUNDLE_PATH else {
-            completion(false)
-            return
-        }
-
-        Self.brewPreflightQueue.async {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: brewPath)
-            proc.arguments = ["list", "--cask", "--versions", HOMEBREW_CASK_INSTALLED_TOKEN]
-            proc.environment = updateProcessEnvironment()
-            proc.standardOutput = Pipe()
-            proc.standardError = Pipe()
-            let isBrewManaged: Bool
-            do {
-                try proc.run()
-                proc.waitUntilExit()
-                isBrewManaged = proc.terminationStatus == 0
-            } catch {
-                log("update: brew install check failed: \(error)")
-                isBrewManaged = false
-            }
-            Task { @MainActor in completion(isBrewManaged) }
-        }
-    }
-
-    private func findBrew() -> String? {
-        for path in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] {
-            if FileManager.default.isExecutableFile(atPath: path) { return path }
-        }
-        return nil
-    }
-
     private func launchUpdateProgressApp(statePath: String,
                                          logPath: String,
                                          targetVersion: String) throws -> String {
@@ -15066,87 +14886,6 @@ final class MolvyApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } catch {
             try? FileManager.default.removeItem(at: progressAppURL)
             throw error
-        }
-    }
-
-    private func spawnUpdateHelper(brewPath: String, targetVersion: String) {
-        let statePath: String
-        do {
-            statePath = try createPrivateUpdateProgressStateFile()
-        } catch {
-            log("update: creating progress state failed: \(error.localizedDescription)")
-            showUpdateCouldNotStart(detail: "Molvy couldn't prepare the update progress window.")
-            return
-        }
-
-        // Detached shell helper refreshes Homebrew, downloads the cask,
-        // waits for THIS process to exit, upgrades/reinstalls the app,
-        // verifies the installed bundle version, then re-opens
-        // /Applications/Molvy.app. We can't run the install step
-        // in-process because it replaces the bundle we're executing from.
-        let script = updateHelperScript(pid: getpid(),
-                                        brewPath: brewPath,
-                                        targetVersion: targetVersion,
-                                        statePath: statePath)
-        // Use NSTemporaryDirectory() (per-user, typically /var/folders/…/T/)
-        // instead of /tmp, and create the script with O_EXCL/O_NOFOLLOW at
-        // mode 0600 so an existing leaf path is never overwritten or followed.
-        // bash is invoked as `/bin/bash <path>` so the execute bit is not
-        // required.
-        let helperPath: String
-        do {
-            helperPath = try writePrivateUpdateHelperScript(script)
-        } catch {
-            try? FileManager.default.removeItem(atPath: statePath)
-            log("update: writing helper failed: \(error.localizedDescription)")
-            showUpdateCouldNotStart(detail: "Molvy couldn't write the update helper script.")
-            return
-        }
-        let helperLog: PrivateOutputFile
-        do {
-            helperLog = try openPrivateUpdateHelperLog()
-        } catch {
-            try? FileManager.default.removeItem(atPath: helperPath)
-            try? FileManager.default.removeItem(atPath: statePath)
-            log("update: opening helper log failed: \(error.localizedDescription)")
-            showUpdateCouldNotStart(detail: "Molvy couldn't open the update helper log.")
-            return
-        }
-
-        let progressAppPath: String
-        do {
-            progressAppPath = try launchUpdateProgressApp(statePath: statePath,
-                                                          logPath: helperLog.path,
-                                                          targetVersion: targetVersion)
-        } catch {
-            try? FileManager.default.removeItem(atPath: helperPath)
-            try? FileManager.default.removeItem(atPath: statePath)
-            helperLog.handle.closeFile()
-            log("update: launching progress app failed: \(error.localizedDescription)")
-            showUpdateCouldNotStart(detail: "Molvy couldn't open the update progress window.")
-            return
-        }
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-        proc.arguments = [helperPath]
-        proc.environment = updateProcessEnvironment()
-        proc.standardOutput = helperLog.handle
-        proc.standardError = helperLog.handle
-        do {
-            try proc.run()
-        } catch {
-            try? FileManager.default.removeItem(atPath: helperPath)
-            helperLog.handle.closeFile()
-            try? writePrivateUpdateProgressState(phase: "failed",
-                                                 message: "Molvy couldn't launch the update helper.",
-                                                 to: statePath)
-            showUpdateCouldNotStart(detail: "Molvy couldn't launch the update helper.")
-            return
-        }
-        log("update helper spawned \(privacySafeLogPath(helperPath)), progress app \(privacySafeLogPath(progressAppPath)), logging to \(privacySafeLogPath(helperLog.path)); quitting for upgrade")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            NSApp.terminate(nil)
         }
     }
 
@@ -15337,6 +15076,7 @@ if let diagnosticResult = runAudioCaptureDiagnostic(arguments: launchArguments) 
     app.run()
 } else if launchArguments.contains(AGENT_ARGUMENT) {
     LegacyVoiceSwapMigration.runIfNeeded()
+    Logger.trimLaunchdLog(at: (NSHomeDirectory() as NSString).appendingPathComponent("Library/Logs/Molvy-agent.launchd.log"))
     app.setActivationPolicy(.accessory)
     let delegate = MolvyApp()
     app.delegate = delegate

@@ -3503,7 +3503,7 @@ enum MolvySelfTest {
         try expect(updateEnv["HOME"], equals: Optional(NSHomeDirectory()),
                    "update environment should set HOME explicitly")
         try expect(updateEnv["PATH"],
-                   equals: Optional("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"),
+                   equals: Optional("/usr/bin:/bin:/usr/sbin:/sbin"),
                    "update environment should use a deterministic PATH")
         try expect(updateEnv["LANG"], equals: Optional("en_US.UTF-8"),
                    "update environment should reject unsafe locale values")
@@ -3531,50 +3531,6 @@ enum MolvySelfTest {
         for key in ["BASH_ENV", "DYLD_INSERT_LIBRARIES"] {
             try expect(systemEnv[key], equals: String?.none,
                        "system tool environment should not inherit \(key)")
-        }
-
-        let script = updateHelperScript(pid: 123,
-                                        brewPath: "/opt/homebrew/bin/brew",
-                                        targetVersion: "9.8.7",
-                                        statePath: "/tmp/molvy-update.state",
-                                        appPath: "/Applications/Molvy.app",
-                                        releasesPageURL: "https://example.test/releases")
-        for fragment in [
-            "umask 077",
-            "TARGET_VERSION='9.8.7'",
-            "STATE_PATH='/tmp/molvy-update.state'",
-            "MOLVY_PID=123",
-            "SCRIPT_PATH=\"$0\"",
-            "trap cleanup EXIT",
-            "/bin/rm -f \"$SCRIPT_PATH\"",
-            "printf '[%s] %s\\n' \"$(timestamp)\" \"$*\"",
-            "printf '%s\\t%s\\n' \"$phase\" \"$message\" >\"$tmp\"",
-            "CASK_TAP='shlgd/superdictate'",
-            "CASK_TOKEN='shlgd/superdictate/superdictate'",
-            "CASK_INSTALLED_TOKEN='parakey'",
-            "PlistBuddy -c \"Print :CFBundleShortVersionString\"",
-            "version_at_least \"$installed\" \"$TARGET_VERSION\"",
-            "state \"preparing\" \"Preparing Homebrew for Molvy v$TARGET_VERSION...\"",
-            "state \"downloading\" \"Downloading Molvy v$TARGET_VERSION...\"",
-            "state \"installing\" \"Installing Molvy v$TARGET_VERSION...\"",
-            "run_brew tap \"$CASK_TAP\"",
-            "run_brew update --force",
-            "run_brew fetch --cask --force \"$CASK_TOKEN\"",
-            "run_brew upgrade --cask --force --appdir=\"$APP_DIR\" \"$CASK_TOKEN\"",
-            "run_brew reinstall --cask --force --appdir=\"$APP_DIR\" \"$CASK_TOKEN\"",
-            "installed_target_version",
-            "sleep 2",
-            "state \"complete\" \"Molvy v$TARGET_VERSION is installed.\"",
-            "/usr/bin/open \"$APP_PATH\""
-        ] {
-            guard script.contains(fragment) else {
-                throw SelfTestFailure.failed("update helper script missing fragment: \(fragment)")
-            }
-        }
-        for fragment in ["LOG=", ">>\"$LOG\"", ">\"$LOG\"", "prepare_log"] {
-            guard !script.contains(fragment) else {
-                throw SelfTestFailure.failed("update helper script should not reopen a log path: \(fragment)")
-            }
         }
 
         let directScript = molvyDirectUpdateHelperScript(
@@ -3619,6 +3575,7 @@ enum MolvySelfTest {
             throw SelfTestFailure.failed("direct update helper script should pass bash -n")
         }
 
+        let script = directScript
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("molvy-update-self-test-\(UUID().uuidString).sh")
         try script.write(to: tmp, atomically: true, encoding: .utf8)

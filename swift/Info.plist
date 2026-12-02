@@ -44,7 +44,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Molvy, based on Molvy and Molvy. MIT licensed.</string>
+	<string>© 2026 Molvy. Based on SuperDictate and Parakey by Richard Courtman. MIT licensed.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Molvy records audio while dictation is active, then transcribes it locally on your Mac.</string>
 	<key>UTExportedTypeDeclarations</key>

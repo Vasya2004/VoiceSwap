@@ -971,8 +971,8 @@ extension MolvyControlPanelApp {
         case .authorized:
             break
         case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .audio) { granted in
-                Task { @MainActor [weak self] in
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+                Task { @MainActor in
                     guard granted, let self else { return }
                     self.micTestClicked(sender)
                 }
@@ -989,8 +989,8 @@ extension MolvyControlPanelApp {
             : audioInputDevice(matching: draft.inputDevicePreference)?.id
         let tester = MicLevelTester()
         do {
-            try tester.start(deviceID: deviceID) { level in
-                Task { @MainActor [weak self] in self?.micLevelMeter?.level = CGFloat(level) }
+            try tester.start(deviceID: deviceID) { [weak self] level in
+                Task { @MainActor in self?.micLevelMeter?.level = CGFloat(level) }
             }
         } catch {
             showError(title: t("Не удалось проверить микрофон", "Microphone check failed"),
