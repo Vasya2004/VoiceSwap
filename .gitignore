@@ -7,3 +7,6 @@ icon/*.iconset/
 *.xcuserstate
 
 backups/
+
+# Icon exploration renders (local only)
+icon/concepts/

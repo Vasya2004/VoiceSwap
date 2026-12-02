@@ -1,0 +1,174 @@
+// Renders the Molvy app icon and menu bar icon.
+// The mark: a soft tech-orange capsule holding a "voice → text" sign
+// (a short wave turning into dots).
+//
+// Usage (from the repository root): swift icon/render-final.swift
+// Writes icon/Molvy-1024.png, icon/Molvy.icns and swift/Resources/molvy-menubar{,@2x}.png.
+import AppKit
+import CoreGraphics
+
+let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+guard FileManager.default.fileExists(atPath: root.appendingPathComponent("swift/Package.swift").path) else {
+    fatalError("Run from the repository root.")
+}
+let space = CGColorSpace(name: CGColorSpace.displayP3)!
+
+func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
+    CGColor(colorSpace: space, components: [
+        CGFloat((hex >> 16) & 0xFF) / 255, CGFloat((hex >> 8) & 0xFF) / 255,
+        CGFloat(hex & 0xFF) / 255, a])!
+}
+func gradient(_ stops: [(UInt32, CGFloat, CGFloat)]) -> CGGradient {
+    CGGradient(colorsSpace: space, colors: stops.map { rgb($0.0, $0.1) } as CFArray,
+               locations: stops.map { $0.2 })!
+}
+func capsule(_ r: CGRect) -> CGPath {
+    let radius = min(r.width, r.height) / 2
+    return CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
+}
+func circle(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> CGPath {
+    CGPath(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r), transform: nil)
+}
+
+// MARK: - Style
+
+/// Visual style of the icon. Pick with MOLVY_ICON_STYLE; `--preview <file>` renders one 1024 PNG only.
+struct Style {
+    var darkTile: Bool
+    var core: UInt32      // hottest point of the capsule
+    var mid: UInt32       // main colour
+    var edge: UInt32      // capsule edge
+    var glow: UInt32      // shadow / halo colour
+    var glowAlpha: CGFloat
+    var tileTop: UInt32 = 0xFFFFFF
+    var tileBottom: UInt32 = 0xEDF0F4
+    var glowBlur: CGFloat = 40
+}
+
+let styles: [String: Style] = [
+    "coral": Style(darkTile: false, core: 0xFFC9B5, mid: 0xFF6A45, edge: 0xFF6A45, glow: 0xF0552A, glowAlpha: 0.35),
+    "tech-light": Style(darkTile: false, core: 0xFFB066, mid: 0xFF5A00, edge: 0xC23A00, glow: 0xE85002, glowAlpha: 0.45),
+    "tech-dark": Style(darkTile: true, core: 0xFFB066, mid: 0xFF5A00, edge: 0x8A2A0A, glow: 0xFF5A00, glowAlpha: 0.7),
+    "silk": Style(darkTile: false, core: 0xFFE2D2, mid: 0xF15A3A, edge: 0xA6301F, glow: 0xF15A3A, glowAlpha: 0.4,
+                  tileTop: 0xFFFDFB, tileBottom: 0xF3EEEA),
+    "burgundy": Style(darkTile: false, core: 0xFF9B77, mid: 0xF15A3A, edge: 0x6D261F, glow: 0x6D261F, glowAlpha: 0.35,
+                      tileTop: 0xFFFDFB, tileBottom: 0xF3EEEA),
+    "glow-white": Style(darkTile: false, core: 0xFFD2B8, mid: 0xFF5A1F, edge: 0xE03A10, glow: 0xFF5A1F, glowAlpha: 0.6,
+                        tileTop: 0xFFFFFF, tileBottom: 0xF5F2F0, glowBlur: 90),
+    "ember-dark": Style(darkTile: true, core: 0xFFD2A0, mid: 0xE85002, edge: 0x661F1A, glow: 0xE85002, glowAlpha: 0.85),
+]
+let styleName = ProcessInfo.processInfo.environment["MOLVY_ICON_STYLE"] ?? "tech-light"
+let style = styles[styleName]!
+
+// MARK: - Sign: three bars then three dots, centred on `center`.
+
+func voiceSign(center: CGPoint, unit k: CGFloat) -> CGPath {
+    let heights: [CGFloat] = [60, 120, 80].map { $0 * k }
+    let barW = 22 * k, gap = 18 * k, dotR = 11 * k, dotGap = 12 * k
+    let total = CGFloat(heights.count) * (barW + gap) + 3 * 2 * dotR + 2 * dotGap
+    var x = center.x - total / 2
+    let p = CGMutablePath()
+    for h in heights {
+        p.addPath(capsule(CGRect(x: x, y: center.y - h / 2, width: barW, height: h))); x += barW + gap
+    }
+    for _ in 0..<3 { p.addPath(circle(x + dotR, center.y, dotR)); x += 2 * dotR + dotGap }
+    return p
+}
+
+// MARK: - App icon (1024 canvas, macOS 824pt tile grid)
+
+let tilePath = CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824),
+                      cornerWidth: 185, cornerHeight: 185, transform: nil)
+let pillRect = CGRect(x: 232, y: 397, width: 560, height: 230)
+
+func drawAppIcon(_ c: CGContext) {
+    if style.darkTile {
+        c.saveGState()
+        c.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: rgb(0x000000, 0.35))
+        c.addPath(tilePath); c.setFillColor(rgb(0x0B0B0C)); c.fillPath(); c.restoreGState()
+        c.saveGState(); c.addPath(tilePath); c.clip()
+        c.drawLinearGradient(gradient([(0x1E1C1C, 1, 0), (0x070707, 1, 1)]),
+                             start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
+        c.restoreGState()
+    } else {
+        c.saveGState()
+        c.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: rgb(0x000000, 0.18))
+        c.addPath(tilePath); c.setFillColor(rgb(0xF4F6F8)); c.fillPath(); c.restoreGState()
+        c.saveGState(); c.addPath(tilePath); c.clip()
+        c.drawLinearGradient(gradient([(style.tileTop, 1, 0), (style.tileBottom, 1, 1)]),
+                             start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
+        c.restoreGState()
+        c.saveGState(); c.addPath(tilePath); c.setStrokeColor(rgb(0x000000, 0.06)); c.setLineWidth(3); c.strokePath()
+        c.restoreGState()
+    }
+
+    // Capsule: radial gradient from a hot core (top-left) to the edge colour, with a tinted glow.
+    let pill = capsule(pillRect)
+    c.saveGState(); c.addPath(tilePath); c.clip()
+    c.setShadow(offset: CGSize(width: 0, height: style.darkTile ? -6 : -18), blur: style.darkTile ? 90 : style.glowBlur,
+                color: rgb(style.glow, style.glowAlpha))
+    c.addPath(pill); c.setFillColor(rgb(style.mid)); c.fillPath(); c.restoreGState()
+    c.saveGState(); c.addPath(pill); c.clip()
+    let light = CGPoint(x: pillRect.minX + pillRect.width * 0.35, y: pillRect.maxY - pillRect.height * 0.3)
+    c.drawRadialGradient(gradient([(style.core, 1, 0), (style.mid, 1, 0.45), (style.edge, 1, 1)]),
+                         startCenter: light, startRadius: 0,
+                         endCenter: CGPoint(x: pillRect.midX, y: pillRect.midY),
+                         endRadius: max(pillRect.width, pillRect.height) * 0.62, options: [.drawsAfterEndLocation])
+    c.restoreGState()
+
+    c.addPath(voiceSign(center: CGPoint(x: 512, y: 512), unit: 1)); c.setFillColor(rgb(0xFFFFFF)); c.fillPath()
+}
+
+// MARK: - Menu bar template: solid capsule with the sign cut out.
+
+func drawMenuBar(_ c: CGContext, size: CGFloat) {
+    let k = size / 22
+    let r = CGRect(x: 1 * k, y: 5.5 * k, width: 20 * k, height: 11 * k)
+    let shape = CGMutablePath()
+    shape.addPath(capsule(r))
+    shape.addPath(voiceSign(center: CGPoint(x: r.midX, y: r.midY), unit: 0.062 * k))
+    c.addPath(shape); c.setFillColor(rgb(0x000000)); c.fillPath(using: .evenOdd)
+}
+
+// MARK: - Output
+
+func render(size: Int, _ draw: (CGContext) -> Void) -> CGImage {
+    let c = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    c.interpolationQuality = .high
+    draw(c)
+    return c.makeImage()!
+}
+func save(_ image: CGImage, _ url: URL) throws {
+    try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: url)
+}
+
+let master = render(size: 1024, drawAppIcon)
+if let i = CommandLine.arguments.firstIndex(of: "--preview"), i + 1 < CommandLine.arguments.count {
+    try save(master, URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+    exit(0)
+}
+try save(master, root.appendingPathComponent("icon/Molvy-1024.png"))
+
+let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("Molvy-\(UUID().uuidString).iconset")
+try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
+for base in [16, 32, 128, 256, 512] {
+    for scale in [1, 2] {
+        let px = base * scale
+        let image = render(size: px) { c in
+            c.scaleBy(x: CGFloat(px) / 1024, y: CGFloat(px) / 1024); drawAppIcon(c)
+        }
+        let name = scale == 1 ? "icon_\(base)x\(base).png" : "icon_\(base)x\(base)@2x.png"
+        try save(image, iconset.appendingPathComponent(name))
+    }
+}
+let iconutil = Process()
+iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+iconutil.arguments = ["-c", "icns", iconset.path, "-o", root.appendingPathComponent("icon/Molvy.icns").path]
+try iconutil.run(); iconutil.waitUntilExit()
+try? FileManager.default.removeItem(at: iconset)
+guard iconutil.terminationStatus == 0 else { fatalError("iconutil failed") }
+
+try save(render(size: 22) { drawMenuBar($0, size: 22) }, root.appendingPathComponent("swift/Resources/molvy-menubar.png"))
+try save(render(size: 44) { drawMenuBar($0, size: 44) }, root.appendingPathComponent("swift/Resources/molvy-menubar@2x.png"))
+print("wrote icon/Molvy.icns, icon/Molvy-1024.png and menu bar icons")
