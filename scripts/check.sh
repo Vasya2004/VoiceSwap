@@ -32,11 +32,8 @@ grep -Fq 'didSet { if settingsDraft != nil, settingsDraft != oldValue { schedule
     exit 1
 }
 
-# The panel is launched as a child of the agent; macOS pgrep hides ancestors without -a.
-grep -Fq '["-a", "-f", "^' swift/Sources/Molvy/main.swift || {
-    printf 'Agent process lookup must use pgrep -a.\n' >&2
-    exit 1
-}
+# Behaviour (pgrep -a for the agent lookup and the rest) is covered by
+# `Molvy --self-test all` and MolvyCoreChecks, not by searching the source.
 
 if grep -rn 'shlgd/SuperDictate/main/install.sh' swift/Sources --include='*.swift' | grep -v LegacySelfTests; then
     printf 'User-facing update instructions must use the Molvy installer.\n' >&2

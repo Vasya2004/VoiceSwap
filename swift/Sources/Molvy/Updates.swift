@@ -452,11 +452,6 @@ func systemToolProcessEnvironment(current: [String: String] = ProcessInfo.proces
     trustedProcessEnvironment(path: "/usr/bin:/bin:/usr/sbin:/sbin", current: current)
 }
 
-func updateProcessEnvironment(current: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
-    trustedProcessEnvironment(path: "/usr/bin:/bin:/usr/sbin:/sbin",
-                              current: current)
-}
-
 func molvyDirectUpdateHelperScript(pid: pid_t,
                                            targetVersion: String,
                                            statePath: String,

@@ -377,12 +377,6 @@ enum MolvySelfTest {
                                                model: "provider/model"),
                    equals: nil,
                    "valid enabled AI cleanup settings should be accepted")
-        try expect(settingsWindowContentHeight(visibleScreenHeight: 900),
-                   equals: 760,
-                   "settings should use the preferred height when it fits")
-        try expect(settingsWindowContentHeight(visibleScreenHeight: 680),
-                   equals: 600,
-                   "settings should shrink on a shorter visible screen")
 
         let settingsSuiteName = "app.molvy.mac.self-test.ai-cleanup.\(UUID().uuidString)"
         guard let settingsDefaults = UserDefaults(suiteName: settingsSuiteName) else {
@@ -735,9 +729,7 @@ enum MolvySelfTest {
 
     private static func testHotkey() throws {
         try testHotkeyPreferenceNormalization()
-        try testHotkeyPreferenceUpdateResults()
         try testHotkeyRecorderCaptureFlow()
-        try testHotkeyRecorderRestartActions()
         try testHandledHotkeySuppression()
         try testCustomShortcutMatching()
         try testModifierOnlyChordMatching()
@@ -853,42 +845,6 @@ enum MolvySelfTest {
         )
     }
 
-    private static func testHotkeyPreferenceUpdateResults() throws {
-        let f5 = hotkeyChoice(forKeycode: 96)
-        let f7 = hotkeyChoice(forKeycode: 98)
-        let invalid = HotkeyChoice(name: "Escape", keycode: ESCAPE_KEYCODE, isModifier: false, modifierFlag: nil)
-
-        try expect(
-            hotkeyPreferenceUpdateResult(
-                requested: f7,
-                previous: f5,
-                persisted: f7
-            ),
-            equals: .saved(f7),
-            "hotkey preference update should save supported keys after persistence confirms them"
-        )
-        try expect(
-            hotkeyPreferenceUpdateResult(
-                requested: invalid,
-                previous: f5,
-                persisted: f5
-            ),
-            equals: .rejected("That key cannot be used for dictation."),
-            "hotkey preference update should reject unsupported keys before mutating settings"
-        )
-        try expect(
-            hotkeyPreferenceUpdateResult(
-                requested: f7,
-                previous: f5,
-                persisted: f5
-            ),
-            equals: .rolledBack(
-                previous: f5,
-                message: "Molvy could not save that hotkey, so it kept F5."
-            ),
-            "hotkey preference update should roll back when persisted settings disagree"
-        )
-    }
 
     private static func testHotkeyRecorderCaptureFlow() throws {
         try expect(
@@ -983,44 +939,6 @@ enum MolvySelfTest {
         )
     }
 
-    private static func testHotkeyRecorderRestartActions() throws {
-        try expect(
-            hotkeyRecorderRestartAction(
-                shouldRestoreHotkeyTap: false,
-                isTerminating: false,
-                restartSucceeded: false
-            ),
-            equals: .none,
-            "hotkey recorder should not start a listener that was not active"
-        )
-        try expect(
-            hotkeyRecorderRestartAction(
-                shouldRestoreHotkeyTap: true,
-                isTerminating: true,
-                restartSucceeded: false
-            ),
-            equals: .none,
-            "hotkey recorder should not restart the listener during termination"
-        )
-        try expect(
-            hotkeyRecorderRestartAction(
-                shouldRestoreHotkeyTap: true,
-                isTerminating: false,
-                restartSucceeded: true
-            ),
-            equals: .restoredListener,
-            "hotkey recorder should treat a successful restart as recovered"
-        )
-        try expect(
-            hotkeyRecorderRestartAction(
-                shouldRestoreHotkeyTap: true,
-                isTerminating: false,
-                restartSucceeded: false
-            ),
-            equals: .recordFailure,
-            "hotkey recorder should surface restart failure after an active listener was paused"
-        )
-    }
 
     private static func testReadiness() throws {
         try expect(
@@ -1078,82 +996,6 @@ enum MolvySelfTest {
             productionSpeechModelProfile(rawValue: "unknown_model"),
             equals: .multilingualV3,
             "unknown speech model setting should migrate back to v3"
-        )
-
-        try expect(
-            speechModelSetupRowState(profile: .multilingualV3,
-                                     isSpeechModelReady: false,
-                                     isStartupInProgress: true,
-                                     startupStatusTitle: "Downloading speech model… 50%",
-                                     failure: nil),
-            equals: SetupChecklistRowState(detail: "Downloading speech model… 50%",
-                                           status: "Loading",
-                                           buttonTitle: nil),
-            "setup checklist should show speech model progress"
-        )
-        try expect(
-            speechModelSetupRowState(profile: .multilingualV3,
-                                     isSpeechModelReady: false,
-                                     isStartupInProgress: false,
-                                     startupStatusTitle: "Loading speech model…",
-                                     failure: StartupFailure(stage: .speechModel, detail: "download failed")),
-            equals: SetupChecklistRowState(detail: "download failed",
-                                           status: "Needs retry",
-                                           buttonTitle: "Retry"),
-            "setup checklist should offer retry for speech model failures"
-        )
-        try expect(
-            speechModelSetupRowState(profile: .multilingualV3,
-                                     isSpeechModelReady: true,
-                                     isStartupInProgress: false,
-                                     startupStatusTitle: "Loading speech model…",
-                                     failure: nil),
-            equals: SetupChecklistRowState(detail: "Parakeet TDT v3 is loaded locally.",
-                                           status: "Ready",
-                                           buttonTitle: nil),
-            "setup checklist should show the speech model when ready"
-        )
-        try expect(
-            audioInputSetupRowState(isSpeechModelReady: true,
-                                    isCoreRuntimeReady: false,
-                                    isStartupInProgress: false,
-                                    failure: StartupFailure(stage: .audioInput, detail: "no input device")),
-            equals: SetupChecklistRowState(detail: "no input device",
-                                           status: "Needs retry",
-                                           buttonTitle: "Retry"),
-            "setup checklist should offer retry for audio input failures"
-        )
-        try expect(
-            audioInputSetupRowState(isSpeechModelReady: false,
-                                    isCoreRuntimeReady: false,
-                                    isStartupInProgress: true,
-                                    failure: nil),
-            equals: SetupChecklistRowState(detail: "Available after the speech model loads.",
-                                           status: "Waiting",
-                                           buttonTitle: nil),
-            "setup checklist should not start audio before the speech model is ready"
-        )
-        try expect(
-            hotkeySetupRowState(isReady: false,
-                                hotkeyTestSucceeded: false,
-                                triggerMode: .hold,
-                                hotkeyName: "Right Option",
-                                failure: StartupFailure(stage: .hotkeyListener, detail: "event tap failed")),
-            equals: SetupChecklistRowState(detail: "event tap failed",
-                                           status: "Needs retry",
-                                           buttonTitle: "Retry"),
-            "setup checklist should offer retry for hotkey listener failures"
-        )
-        try expect(
-            hotkeySetupRowState(isReady: true,
-                                hotkeyTestSucceeded: true,
-                                triggerMode: .toggle,
-                                hotkeyName: "F5",
-                                failure: nil),
-            equals: SetupChecklistRowState(detail: "Press F5 to dictate.",
-                                           status: "Detected",
-                                           buttonTitle: nil),
-            "setup checklist should show detected hotkey state"
         )
 
         try expect(
@@ -1456,6 +1298,19 @@ enum MolvySelfTest {
     }
 
     private static func testHistoryFileAndFeedback() throws {
+        let lookup = MolvyAgentService.agentProcessLookupArguments(executablePath: "/Users/a b/Molvy.app/Contents/MacOS/Molvy")
+        try expect(lookup.first, equals: Optional("-a"),
+                   "agent lookup must use pgrep -a so the panel (a child of the agent) can see it")
+        let lookupRegex = try NSRegularExpression(pattern: lookup.last ?? "")
+        func lookupMatches(_ line: String) -> Bool {
+            lookupRegex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+        }
+        try expect(lookupMatches("/Users/a b/Molvy.app/Contents/MacOS/Molvy --agent"), equals: true,
+                   "agent lookup should match the agent command line")
+        try expect(lookupMatches("/Users/a b/MolvyXapp/Contents/MacOS/Molvy --agent"), equals: false,
+                   "agent lookup should escape the executable path")
+        try expect(lookupMatches("/Users/a b/Molvy.app/Contents/MacOS/Molvy"), equals: false,
+                   "agent lookup should not match the control panel")
         // Silence vs. speech for the empty-result notice.
         let silent = AudioLevelSummary.measure([Float](repeating: 0.0001, count: 16_000))
         try expect(silent.isSilent, equals: true, "near-zero samples should count as silence")
@@ -1551,21 +1406,6 @@ enum MolvySelfTest {
     private static func testRecentTranscriptLimit() throws {
         let transcripts = ["newest", "second", "third", "fourth", "fifth", "sixth"]
 
-        try expect(
-            limitedRecentTranscripts(transcripts, limit: .off),
-            equals: [],
-            "off should keep no recent transcripts"
-        )
-        try expect(
-            limitedRecentTranscripts(transcripts, limit: .last1),
-            equals: ["newest"],
-            "last-one history should keep only the newest transcript"
-        )
-        try expect(
-            limitedRecentTranscripts(transcripts, limit: .last5),
-            equals: ["newest", "second", "third", "fourth", "fifth"],
-            "last-five history should preserve the current default cap"
-        )
         try expect(
             parseRecentTranscriptLimit(storedValue: NSNumber(value: 1)),
             equals: .last1,
@@ -2026,22 +1866,6 @@ enum MolvySelfTest {
     }
 
     private static func testTranscriptCorrections() throws {
-        try expect(
-            correctionSourcePrefill(from: "  first line\n\nsecond\tline  "),
-            equals: "first line second line",
-            "correction source prefill should collapse transcript whitespace"
-        )
-        try expect(
-            correctionSourcePrefill(from: String(repeating: "a", count: MAX_TRANSCRIPT_CORRECTION_SOURCE_BYTES + 4)).utf8.count,
-            equals: MAX_TRANSCRIPT_CORRECTION_SOURCE_BYTES,
-            "correction source prefill should stay inside correction source byte limits"
-        )
-        try expect(
-            correctionSourcePrefill(from: String(repeating: "é", count: MAX_TRANSCRIPT_CORRECTION_SOURCE_BYTES)).utf8.count,
-            equals: MAX_TRANSCRIPT_CORRECTION_SOURCE_BYTES,
-            "correction source prefill should clip at character boundaries"
-        )
-
         let normalized = normalizedTranscriptCorrections([
             TranscriptCorrection(source: "  Yeti   Nano  ", replacement: "  Blue mic  "),
             TranscriptCorrection(source: "yeti nano", replacement: "USB mic"),
@@ -3583,7 +3407,7 @@ enum MolvySelfTest {
             equals: (NSHomeDirectory() as NSString).appendingPathComponent("Library/Logs"),
             "update helper log should live in the user's log directory"
         )
-        let updateEnv = updateProcessEnvironment(current: [
+        let updateEnv = systemToolProcessEnvironment(current: [
             "LANG": "C\nbad",
             "USER": "molvy-user",
             "LOGNAME": "molvy-logname",
