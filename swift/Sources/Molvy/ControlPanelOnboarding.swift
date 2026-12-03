@@ -1,3 +1,4 @@
+import MolvyCore
 import AppKit
 
 /// First-run guide on the Home page: service → permissions → model → a test dictation

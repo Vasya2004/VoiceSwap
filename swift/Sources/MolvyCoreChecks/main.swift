@@ -3,6 +3,9 @@ import MolvyChecks
 
 do {
     try runCoreChecks()
+    try runTextPipelineChecks()
+    try runHotkeyChecks()
+    try runSignalChecks()
     try await runInsertionChecks()
     print("PASS isolated core checks (no microphone, preferences or clipboard access)")
 } catch {

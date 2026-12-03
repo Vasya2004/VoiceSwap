@@ -1,34 +1,6 @@
+import MolvyCore
 import AppKit
 import Accelerate
-
-/// Peak and RMS level of a captured clip, in dBFS. Logged for every dictation so an
-/// empty result can be told apart: a silent microphone versus speech that was not recognized.
-struct AudioLevelSummary: Equatable {
-    let peakDBFS: Float
-    let rmsDBFS: Float
-
-    /// Below this peak the microphone delivered (near) digital silence.
-    static let silencePeakDBFS: Float = -50
-
-    var isSilent: Bool { peakDBFS < Self.silencePeakDBFS }
-
-    var logDescription: String {
-        String(format: "peak %.1f dBFS, rms %.1f dBFS", peakDBFS, rmsDBFS)
-    }
-
-    static func measure(_ samples: [Float]) -> AudioLevelSummary {
-        guard !samples.isEmpty else { return AudioLevelSummary(peakDBFS: -120, rmsDBFS: -120) }
-        var peak: Float = 0
-        var rms: Float = 0
-        samples.withUnsafeBufferPointer { buffer in
-            guard let base = buffer.baseAddress else { return }
-            vDSP_maxmgv(base, 1, &peak, vDSP_Length(buffer.count))
-            vDSP_rmsqv(base, 1, &rms, vDSP_Length(buffer.count))
-        }
-        func decibels(_ value: Float) -> Float { max(-120, 20 * log10(max(value, 1e-6))) }
-        return AudioLevelSummary(peakDBFS: decibels(peak), rmsDBFS: decibels(rms))
-    }
-}
 
 /// Why a dictation produced no text, for the notice above the indicator.
 enum EmptyDictationReason: Equatable {

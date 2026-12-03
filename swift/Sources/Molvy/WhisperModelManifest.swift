@@ -1,3 +1,4 @@
+import MolvyCore
 // Сгенерировано scripts/gen-whisper-manifest.py. Не править вручную.
 // Модель: argmaxinc/whisperkit-coreml @ 0f63a7800b00dd0226abd051b906c246e1907482 / openai_whisper-large-v3-v20240930_turbo
 // Токенайзер: openai/whisper-large-v3 @ 06f233fe06e710322aca913c1bc4249a0d71fce1

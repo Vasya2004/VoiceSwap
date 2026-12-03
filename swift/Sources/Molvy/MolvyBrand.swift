@@ -1,3 +1,4 @@
+import MolvyCore
 import AppKit
 
 /// Molvy brand colours, mirrored from the design system's tokens

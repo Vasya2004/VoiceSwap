@@ -1,3 +1,4 @@
+import MolvyCore
 import Foundation
 
 /// Dictation history lives in its own private file (mode 0600, folder 0700) instead of

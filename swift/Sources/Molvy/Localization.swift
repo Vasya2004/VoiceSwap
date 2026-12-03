@@ -1,3 +1,4 @@
+import MolvyCore
 import Foundation
 
 enum InterfaceLanguage: String, CaseIterable {

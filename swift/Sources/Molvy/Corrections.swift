@@ -14,11 +14,6 @@ import Security
 import ServiceManagement
 import UniformTypeIdentifiers
 
-struct TranscriptCorrection: Codable, Equatable, Sendable {
-    let source: String
-    let replacement: String
-}
-
 // MARK: - Text correction transfer
 
 struct TranscriptCorrectionsDocument: Codable {
@@ -244,44 +239,6 @@ func shouldStopCorrectionSync(afterPathValidationError error: Error) -> Bool {
     error is TranscriptCorrectionsSyncPathError
 }
 
-func normalizedTranscriptCorrectionSource(_ source: String) -> String {
-    source
-        .split(whereSeparator: { $0.isWhitespace })
-        .joined(separator: " ")
-        .lowercased()
-}
-
-func normalizedTranscriptCorrections(_ corrections: [TranscriptCorrection]) -> [TranscriptCorrection] {
-    var result: [TranscriptCorrection] = []
-    var indexBySource: [String: Int] = [:]
-
-    for correction in corrections {
-        let source = correction.source.trimmingCharacters(in: .whitespacesAndNewlines)
-        let replacement = correction.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = normalizedTranscriptCorrectionSource(source)
-        guard !source.isEmpty,
-              !replacement.isEmpty,
-              !key.isEmpty,
-              source.utf8.count <= MAX_TRANSCRIPT_CORRECTION_SOURCE_BYTES,
-              replacement.utf8.count <= MAX_TRANSCRIPT_CORRECTION_REPLACEMENT_BYTES,
-              !source.unicodeScalars.contains(where: { $0.value == 0 }),
-              !replacement.unicodeScalars.contains(where: { $0.value == 0 }) else {
-            continue
-        }
-
-        let cleaned = TranscriptCorrection(source: source, replacement: replacement)
-        if let existing = indexBySource[key] {
-            result[existing] = cleaned
-        } else {
-            guard result.count < MAX_TRANSCRIPT_CORRECTIONS else { continue }
-            indexBySource[key] = result.count
-            result.append(cleaned)
-        }
-    }
-
-    return result
-}
-
 /// First line of the import-confirmation dialog. When the file holds
 /// more entries than survive normalization (over the
 /// MAX_TRANSCRIPT_CORRECTIONS cap, or invalid/duplicate entries), the
@@ -304,24 +261,6 @@ func correctionImportMergeCapWarningText(existingCount: Int,
     let mergedCount = existingCount + newCount
     guard mergedCount > cap else { return nil }
     return "Merging would produce \(mergedCount) corrections; Molvy keeps at most \(cap), so \(mergedCount - cap) would be dropped."
-}
-
-func utf8ClippedPrefix(_ text: String, maxBytes: Int) -> String {
-    guard maxBytes > 0 else { return "" }
-    var result = ""
-    var usedBytes = 0
-    for character in text {
-        let byteCount = String(character).utf8.count
-        guard usedBytes + byteCount <= maxBytes else { break }
-        result.append(character)
-        usedBytes += byteCount
-    }
-    return result
-}
-
-struct TranscriptCorrectionSyncMergeResult: Equatable {
-    let corrections: [TranscriptCorrection]
-    let conflictingSources: [String]
 }
 
 struct CorrectionSyncFileFingerprint: Equatable {
@@ -388,67 +327,6 @@ func correctionSyncFileSHA256Hex(_ url: URL) throws -> String {
         hasher.update(data: chunk)
     }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-}
-
-func mergedTranscriptCorrectionsForSync(base: [TranscriptCorrection],
-                                        local: [TranscriptCorrection],
-                                        remote: [TranscriptCorrection]) -> TranscriptCorrectionSyncMergeResult {
-    let base = normalizedTranscriptCorrections(base)
-    let local = normalizedTranscriptCorrections(local)
-    let remote = normalizedTranscriptCorrections(remote)
-
-    func dictionaryBySource(_ corrections: [TranscriptCorrection]) -> [String: TranscriptCorrection] {
-        Dictionary(uniqueKeysWithValues: corrections.map {
-            (normalizedTranscriptCorrectionSource($0.source), $0)
-        })
-    }
-
-    let baseBySource = dictionaryBySource(base)
-    let localBySource = dictionaryBySource(local)
-    let remoteBySource = dictionaryBySource(remote)
-
-    var orderedSources: [String] = []
-    var seenSources: Set<String> = []
-    func appendSources(from corrections: [TranscriptCorrection]) {
-        for correction in corrections {
-            let key = normalizedTranscriptCorrectionSource(correction.source)
-            if seenSources.insert(key).inserted {
-                orderedSources.append(key)
-            }
-        }
-    }
-
-    appendSources(from: local)
-    appendSources(from: remote)
-    appendSources(from: base)
-
-    var merged: [TranscriptCorrection] = []
-    var conflicts: [String] = []
-
-    for source in orderedSources {
-        let baseline = baseBySource[source]
-        let localCorrection = localBySource[source]
-        let remoteCorrection = remoteBySource[source]
-
-        let chosen: TranscriptCorrection?
-        if localCorrection == remoteCorrection {
-            chosen = localCorrection
-        } else if localCorrection == baseline {
-            chosen = remoteCorrection
-        } else if remoteCorrection == baseline {
-            chosen = localCorrection
-        } else {
-            conflicts.append(localCorrection?.source ?? remoteCorrection?.source ?? baseline?.source ?? source)
-            continue
-        }
-
-        if let chosen {
-            merged.append(chosen)
-        }
-    }
-
-    return TranscriptCorrectionSyncMergeResult(corrections: merged,
-                                               conflictingSources: conflicts)
 }
 
 @MainActor

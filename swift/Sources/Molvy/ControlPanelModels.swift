@@ -82,21 +82,6 @@ struct ControlPanelSettingsDraft: Equatable {
     }
 }
 
-func hotkeysConflict(_ lhs: HotkeyChoice, _ rhs: HotkeyChoice) -> Bool {
-    lhs.keycode == rhs.keycode && lhs.requiredModifiers == rhs.requiredModifiers
-}
-
-func hotkeyIsModifierPrefix(_ prefix: HotkeyChoice,
-                                    of shortcut: HotkeyChoice) -> Bool {
-    guard prefix.isModifier,
-          prefix.requiredModifiers.isEmpty,
-          let prefixMask = prefix.modifierFlag else { return false }
-    if shortcut.isModifier {
-        return shortcut.requiredModifiers.contains(prefixMask)
-    }
-    return shortcut.requiredModifiers.contains(prefixMask)
-}
-
 enum ControlPanelUpdateState: Equatable, Sendable {
     case checking
     case upToDate(String)
