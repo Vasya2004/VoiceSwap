@@ -103,6 +103,14 @@ final class RecordingHUDView: NSView {
     /// Animated capsule width for the Molvy style (points), eased toward the mode's width.
     fileprivate var molvyWidth: CGFloat = 0
     fileprivate var molvyLastDrawAt: TimeInterval = 0
+    /// Seconds of motion for the Molvy style; runs at wall-clock speed, independent of voice.
+    fileprivate var molvyClock: CGFloat = 0
+    /// Frame exports set this so the clock follows the exported timeline.
+    var motionClockOverride: CGFloat?
+    /// Still renders jump straight to the resting state instead of easing toward it.
+    var snapsMotion = false
+    /// Smoothed heights (0…1) of the five voice bars.
+    fileprivate var molvyBarLevels: [CGFloat] = Array(repeating: 0, count: 5)
 
     var animationStyle: RecordingHUDAnimationStyle = .molvy {
         didSet {
@@ -459,8 +467,15 @@ extension RecordingHUDView {
         let s = visualScale
         let now = ProcessInfo.processInfo.systemUptime
         let target = molvyTargetWidth()
-        let dt = min(0.05, max(0, now - molvyLastDrawAt))
+        var dt = min(0.05, max(0, now - molvyLastDrawAt))
         molvyLastDrawAt = now
+        if let clock = motionClockOverride {
+            dt = min(0.05, max(0, clock - molvyClock))
+            molvyClock = clock
+        } else if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            molvyClock += dt
+        }
+        advanceMolvyBars(dt: dt)
         if molvyWidth <= 0 || transcribingElapsedOverride != nil {
             molvyWidth = target
         } else {
@@ -473,13 +488,17 @@ extension RecordingHUDView {
 
         let reveal = max(0, min(1, revealProgress))
         guard reveal > 0.001 else {
+            molvyBarLevels = Array(repeating: 0, count: 5)
             if showsIdleNub { drawMolvyGlass(molvyCapsuleRect(reveal: 0), alpha: 0.78) }
             return
         }
         let rect = molvyCapsuleRect(reveal: reveal)
-        drawMolvyGlass(rect, alpha: 1)
+        // The glass fades with the reveal, so closing ends without a pop: into the
+        // resting nub when it is shown, otherwise to nothing.
+        let glassFade = smootherstep(0, 0.45, reveal)
+        drawMolvyGlass(rect, alpha: showsIdleNub ? 0.78 + 0.22 * glassFade : glassFade)
 
-        let contentAlpha = smootherstep(0.45, 1, reveal)
+        let contentAlpha = smootherstep(0.4, 0.95, reveal)
         guard contentAlpha > 0.001, let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).addClip()
@@ -491,9 +510,8 @@ extension RecordingHUDView {
             let morph = mode == .transcribing ? smootherstep(0, 0.35, modeAgeSeconds) : 0
             let leading = molvyControlsVisible ? (4 + 18 + 7) * s : 7 * s
             let orbRadius = 7 * s
-            let breathe = 1 + 0.05 * sin(phase * 0.9) + 0.12 * CGFloat(max(0, min(1, level))) * (1 - morph)
             let orbCenter = NSPoint(x: rect.minX + leading + orbRadius, y: rect.midY)
-            drawMolvyOrb(center: orbCenter, radius: orbRadius * breathe, peach: morph)
+            drawMolvyOrb(center: orbCenter, radius: orbRadius, peach: morph)
             drawMolvyBarsAndDots(startX: orbCenter.x + orbRadius + 7 * s, centerY: rect.midY, morph: morph)
         case .success:
             drawMolvyCheck(center: NSPoint(x: rect.midX, y: rect.midY), progress: smootherstep(0, 0.32, modeAgeSeconds))
@@ -563,17 +581,23 @@ extension RecordingHUDView {
     }
 
     /// Lit glass orb in the brand gradient (orange → peach), peach while transcribing.
+    /// Its size never changes: the colours slowly turn inside it and the highlight drifts.
     private func drawMolvyOrb(center: NSPoint, radius: CGFloat, peach: CGFloat) {
         guard let context = NSGraphicsContext.current?.cgContext,
               let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
         let s = visualScale
+        let t = molvyClock
         let rect = NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         let start = MolvyBrand.accent.blended(withFraction: peach, of: MolvyBrand.accentCore) ?? MolvyBrand.accent
+        // A warmer middle tone that drifts between the two brand colours.
+        let drift = 0.5 + 0.5 * sin(t * 2 * .pi / 3.4)
+        let middle = MolvyBrand.accent.blended(withFraction: 0.30 + 0.35 * drift + 0.35 * peach,
+                                               of: MolvyBrand.accentCore) ?? MolvyBrand.accent
         context.saveGState()
         let glow = NSShadow()
         glow.shadowBlurRadius = 6 * s
         glow.shadowOffset = .zero
-        glow.shadowColor = MolvyBrand.accent.withAlphaComponent(0.35)
+        glow.shadowColor = MolvyBrand.accent.withAlphaComponent(0.30 + 0.08 * sin(t * 2 * .pi / 2.8))
         glow.set()
         MolvyBrand.accent.setFill()
         NSBezierPath(ovalIn: rect).fill()
@@ -581,17 +605,24 @@ extension RecordingHUDView {
 
         context.saveGState()
         NSBezierPath(ovalIn: rect).addClip()
-        let colors = [start.cgColor, start.cgColor, MolvyBrand.accentCore.cgColor] as CFArray
-        if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 0.25, 1]) {
-            context.drawLinearGradient(gradient, start: CGPoint(x: rect.minX, y: rect.minY),
-                                       end: CGPoint(x: rect.maxX, y: rect.maxY), options: [])
+        // The gradient axis turns once every few seconds, so the light flows around the bead.
+        let angle = t * 2 * .pi / 4.5
+        let axis = CGPoint(x: cos(angle) * radius, y: sin(angle) * radius)
+        let colors = [start.cgColor, middle.cgColor, MolvyBrand.accentCore.cgColor] as CFArray
+        if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 0.45, 1]) {
+            context.drawLinearGradient(gradient,
+                                       start: CGPoint(x: center.x - axis.x, y: center.y - axis.y),
+                                       end: CGPoint(x: center.x + axis.x, y: center.y + axis.y),
+                                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
-        // Soft highlight in the upper left, as on a glass bead.
+        // Soft highlight in the upper left, as on a glass bead, drifting a little.
         if let shine = CGGradient(colorsSpace: space,
-                                  colors: [NSColor.white.withAlphaComponent(0.42).cgColor,
+                                  colors: [NSColor.white.withAlphaComponent(0.36 + 0.10 * drift).cgColor,
                                            NSColor.white.withAlphaComponent(0).cgColor] as CFArray,
                                   locations: [0, 1]) {
-            let spot = CGPoint(x: rect.minX + radius * 0.7, y: rect.minY + radius * 0.6)
+            let wander = t * 2 * .pi / 5.2
+            let spot = CGPoint(x: rect.minX + radius * (0.72 + 0.16 * cos(wander)),
+                               y: rect.minY + radius * (0.62 + 0.12 * sin(wander)))
             context.drawRadialGradient(shine, startCenter: spot, startRadius: 0,
                                        endCenter: spot, endRadius: radius * 0.75, options: [])
         }
@@ -602,19 +633,44 @@ extension RecordingHUDView {
         rim.stroke()
     }
 
+    /// Where each bar is heading: a calm idle ripple, plus the voice shaped by a centre-heavy
+    /// envelope and a slow per-bar variation so the bars never move in lockstep.
+    private func molvyBarTargets() -> [CGFloat] {
+        let t = molvyClock
+        let audio = pow(CGFloat(max(0, min(1, level))), 0.75)
+        let envelope: [CGFloat] = [0.58, 0.84, 1, 0.84, 0.58]
+        return (0..<5).map { index in
+            let i = CGFloat(index)
+            let idle = 0.09 + 0.05 * (0.5 + 0.5 * sin(t * 2 * .pi * 0.45 + i * 0.9))
+            let variation = 0.5 + 0.25 * sin(t * 2 * .pi * 0.9 + i * 1.9)
+                + 0.25 * sin(t * 2 * .pi * 1.45 + i * 2.7 + 1.1)
+            return min(1, idle + audio * envelope[index] * (0.62 + 0.38 * variation))
+        }
+    }
+
+    /// Eases every bar toward its target: rises quickly with the voice, settles back gently.
+    fileprivate func advanceMolvyBars(dt: CGFloat) {
+        let targets = molvyBarTargets()
+        if snapsMotion {
+            molvyBarLevels = targets
+            return
+        }
+        for index in 0..<5 {
+            let target = targets[index]
+            let rate: CGFloat = target > molvyBarLevels[index] ? 16 : 6.5
+            molvyBarLevels[index] += (target - molvyBarLevels[index]) * (1 - exp(-dt * rate))
+        }
+    }
+
     /// Five light bars that follow the voice; while transcribing they fold into three dots.
     private func drawMolvyBarsAndDots(startX: CGFloat, centerY: CGFloat, morph: CGFloat) {
         let s = visualScale
-        let audio = pow(CGFloat(max(0, min(1, level))), 0.8)
-        let envelope: [CGFloat] = [0.55, 0.82, 1, 0.82, 0.55]
         let barWidth = 3 * s, gap = 3 * s
         let minHeight = 4 * s, maxHeight = 15 * s
         if morph < 0.999 {
             for index in 0..<5 {
                 let i = CGFloat(index)
-                let wobble = abs(sin(phase * 1.25 + i * 1.1))
-                let idle = 0.10 + 0.06 * abs(sin(phase * 0.5 + i))
-                let activity = min(1, idle + audio * envelope[index] * (0.45 + 0.55 * wobble))
+                let activity = max(0, min(1, molvyBarLevels[index]))
                 let height = (minHeight + (maxHeight - minHeight) * activity) * (1 - morph) + 4 * s * morph
                 let x = startX + i * (barWidth + gap)
                 let rect = NSRect(x: x, y: centerY - height / 2, width: barWidth, height: height)
@@ -625,7 +681,7 @@ extension RecordingHUDView {
         if morph > 0.001 {
             let dotRadius = 2.2 * s, spacing = 7 * s
             for index in 0..<3 {
-                let wave = max(0, sin(phase * 1.6 - CGFloat(index) * 0.9))
+                let wave = 0.5 + 0.5 * sin(molvyClock * 2 * .pi * 1.2 - CGFloat(index) * 0.9)
                 let alpha = (0.35 + 0.65 * wave) * morph
                 let x = startX + 1.5 * s + CGFloat(index) * spacing + (1 - morph) * 4 * s
                 NSColor(white: 0.95, alpha: alpha).setFill()
@@ -679,13 +735,13 @@ extension RecordingHUDView {
         cancelButton.contentTintColor = NSColor(white: 0.9, alpha: 1)
         finishButton.layer?.backgroundColor = MolvyBrand.accent.cgColor
         finishButton.contentTintColor = .white
-        let opacity = smootherstep(0.55, 1, revealProgress)
-        let target = molvyTargetWidth()
-        let settled = abs(target - molvyWidth) < 2 * s
+        // Buttons fade in as the capsule finishes widening, instead of popping in.
+        let settle = 1 - smootherstep(1 * s, 10 * s, abs(molvyTargetWidth() - molvyWidth))
+        let opacity = smootherstep(0.55, 1, revealProgress) * settle
         for button in [cancelButton, finishButton] {
             button.layer?.cornerRadius = diameter / 2
             button.alphaValue = opacity
-            button.isHidden = opacity <= 0.001 || !molvyControlsVisible || !settled
+            button.isHidden = opacity <= 0.001 || !molvyControlsVisible
             button.isEnabled = revealProgress >= 0.95 && molvyControlsVisible
         }
     }
@@ -791,6 +847,7 @@ func exportRecordingHUDAnimationFrames(to directory: URL) throws {
             view.transcribingElapsedOverride = transcribingElapsed
             view.level = level
             view.phase = phase
+            view.motionClockOverride = CGFloat(time)
 
             guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
                                                 pixelsWide: pixelWidth,
@@ -1067,6 +1124,8 @@ func renderRecordingHUDStill(arguments: [String]) throws {
     view.phase = CGFloat(phase)
     view.revealProgress = arguments[1] == "idle" ? 0 : 1
     view.transcribingElapsedOverride = CGFloat(phase / 10)
+    view.motionClockOverride = CGFloat(phase / 17)
+    view.snapsMotion = true
 
     guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
                                         pixelsWide: Int(canvas.width * pixelScale),
